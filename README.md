@@ -1,15 +1,64 @@
 # Constellation
 
-Constellation shares the work of queue consumers between Kubernetes clusters. When one cluster cannot keep up, part of
-its messages is processed in another cluster that has free capacity. Your producers and consumers stay unchanged.
+Your workers take messages from a queue. Sometimes more messages arrive than one Kubernetes cluster can handle, while
+another cluster has nothing to do. Constellation sends the part that is too much to the other cluster. The goal: every
+message is done in time, with as few workers as possible.
+
+## What you get
+
+You install it once and tell it which application to look after. From then on:
+
+- **The right number of workers.** Not too few, so messages do not wait. Not too many, so nothing is wasted. You do not
+  set the number any more.
+- **Help from other clusters.** When yours is full, the rest of the work is done elsewhere. When the load falls, the work
+  stays at home again and the helpers stop after ten minutes without work.
+- **A view of it all.** `constellation apps` shows who does what:
+
+```
+my-app/orders: 1500 messages/s arrive in edge-1
+  CLUSTER  WORKERS  DOES    CAN DO  WAITING  SENT THERE
+  edge-1   2        1000/s  1000/s  40       -
+  lab      4        500/s   900/s   5        500/s
+```
+
+In this example 1500 messages arrive every second. `edge-1` can do 1000 of them, so `lab` does the other 500.
+
+You do not change your producers or your workers, and there is no training and no test load.
+
+### Does it work?
+
+One run each on two real clusters: a PC at home that got 5% more than it can do, and four Jetsons in a lab that helped.
+About 2 million messages in three minutes. "Late" means later than 2 seconds.
+
+| | Late without help | Late with help | Lost |
+|---|---|---|---|
+| Application already running in the lab, SSH tunnel | 89% | 1% | 0 |
+| Application had to be installed first, over Headscale | 83% | 19% | 0 |
+
+Starting the application in the other cluster takes time, and messages are late until it runs. The optional forecast
+starts it earlier. Help also costs workers: in the second run 1344 worker-seconds instead of 388.
+
+### When it helps
+
+- Good fit: the load goes up and down, one cluster is sometimes full, and another one has free space.
+- No gain: your cluster always keeps up, or all clusters are full at the same time.
+- Not for: web requests that a user waits for.
 
 ## How it works
 
-- An **agent** runs in every cluster. It measures the queue and the workers, and chooses the number of workers (ARCHES).
-- One **hub** runs in one of the clusters. Every 10 seconds it decides how much work goes where. Work stays at home as
-  long as the home cluster can do it in time.
-- The agents send the messages directly to each other, encrypted. The hub never sees them.
-- If the hub is off, every cluster goes on alone.
+1. **Measure.** The agent in each cluster watches the queue and the workers during normal work. When the workers are
+   busy, it counts how many messages they finish per second. So it learns, for example, that two workers here do 1000 messages
+   per second. That is the capacity. Each cluster and each application has its own, because machines differ.
+2. **Choose the number of workers.** This is what ARCHES does. Every five seconds it looks at how much arrives, how much
+   waits and what the workers can do, and picks a number of workers. It uses two models that are already trained and come
+   with the agent. The measured capacity is the safety net, so that it does not pick too few. If the agent already knows
+   from its measurements which workers on which nodes are enough, it takes exactly those.
+3. **Share.** Every ten seconds the agents report to the hub, one small program in one of the clusters. If a cluster cannot
+   do its work even with more workers, the hub decides how much leaves and where it goes.
+4. **Move.** The agents send the messages directly to each other, encrypted. The hub never sees them. A message leaves
+   the home queue only after the other cluster has saved it.
+
+If the hub is off, every cluster goes on alone.
 
 ## What you need
 
@@ -126,8 +175,16 @@ constellation --context hub-cluster apps
 kubectl --context edge-1 -n my-app get consumers.constellation.io
 ```
 
-`clusters` shows the connected clusters, their free space and the round trips. `apps` shows where the work of each
-application is done.
+`clusters` shows the connected clusters, their free space and how far apart they are. `apps` shows the table from above:
+
+| Column | Meaning |
+|---|---|
+| `DOES` | Messages per second that are done there now |
+| `CAN DO` | The measured capacity of these workers. `-`: not measured yet |
+| `WAITING` | Messages in the queue there |
+| `SENT THERE` | Messages per second that the hub sends there |
+
+The last command shows one cluster: the number of workers, the number that the agent suggests and the capacity.
 
 ## Forecast (optional)
 
