@@ -134,9 +134,8 @@ internal/transfer/      moves messages to another cluster: sender (router), rece
 internal/arches/        ARCHES decision part in Go; parity tests against the Python package (testdata/)
 bundles/<name>/         exported model bundles (bundle.json: PPO + tree only), loaded by internal/arches
 tools/model/arches_export/    Python: export.py (bundle from ppo.zip + tree; only when we retrain)
-examples/testapp/       end-to-end test with two real clusters (joined.sh, hub.py) and its application; not part of Constellation
 tunnel.sh               SSH tunnels to agx15 (kubectl localhost:16443, registry localhost:30500)
-tasks/                  todo.md, done_*.md (finished steps), lessons.md; ARCHES.md, CAPACITY.md, BACKLOG.md (design notes)
+tasks/                  todo.md (open work, limits, results), lessons.md, CAPACITY.md (how capacity is measured)
 ```
 Proposed layout (agree before creating): `cmd/{constellation,hub,agent}`, `api/v1alpha1`, `proto/`,
 `internal/{arches,hub,agent,router,measure}`, `deploy/`.

@@ -1,6 +1,6 @@
 # How Constellation measures capacity
 
-Read this alongside [ARCHES](ARCHES.md) and the [backlog](BACKLOG.md). The current implementation is a passive Kubernetes observer. The old offline calibration sweep has been removed.
+The agent learns from the work that is running. There is no calibration run.
 
 ## Customer workflow
 
@@ -33,6 +33,8 @@ For a consumer group, cumulative completions are inferred from entries read minu
 
 [The observer](../internal/cli/observe.go) samples a stable deployment. Under sustained backlog, [online learning](../internal/arches/online.go) normally takes the median of three five-second completion rates for a batch and pod count. Ready and desired counts must agree. A drop of at least 20% from a known busy rate discards stale samples for that batch and adopts the lower rate immediately. This threshold is an existing controller heuristic.
 
+The floor under the ARCHES count is `(1 + Margin) * incomingMsgPerSec + backlog / DrainSeconds`, by default 10% and 60 seconds.
+
 Confirmed cells are persisted in `status.checkpoint`. Deployment revision or Consumer generation changes invalidate the checkpoint. Partial windows are transient. Above the policy range the agent can still observe throughput without issuing a replica recommendation.
 
 ### Placement-aware CPU model
@@ -44,19 +46,17 @@ Confirmed cells are persisted in `status.checkpoint`. Deployment revision or Con
 5. For a candidate, `Components.Compose` selects compatible history. The pooled CPU mean supports unseen layouts and older checkpoints. The last fitted layout can supply fallback paths. Check the selected layout and missing hosts. A missing estimate is not zero throughput. `status.profileHistory` is separate from the ARCHES checkpoint. Revision, generation, batch and Redis identity, node or budget changes can invalidate history.
 6. [The queue model](../internal/capacity/model.go) estimates each worker's wait. A returning worker sees the average queue with one worker of its class removed. With Q jobs ahead, Redis residence is `s × (1 + Q)` ms. Add compute time and other delay once. Each node contributes `1000 × workers / cycle_ms` messages/s. Sum those contributions. For a CPU budget q in cores and demand D in ms/message, the budget ceiling is `1000 × q / D`. Preserve the limits used by the relevant forecast path.
 
-The optional hardware curve uses a busy-fraction versus frequency probe and bisection. The passive fleet fit uses sampled clocks. The historical paper's reference Redis service and regression coefficients are experiment results. Do not copy them into the customer configuration.
+The optional hardware curve uses a busy-fraction versus frequency probe and bisection. The passive fleet fit uses sampled clocks.
 
 A fitted rate on the current window is a reconstruction. Score predictions only if they were recorded before the target measurement. For extra capacity, subtract the current reference rate from the candidate rate. Do not equate this difference with an individual worker's throughput.
 
 ## What has been demonstrated
 
-| Archived comparison | Result and boundary |
+| Comparison | Result and boundary |
 |---|---|
 | First TestApp series | 4.33% live error. Splitting CPU history in replay yielded 1.59%. |
 | New TestApp series | Four pods, ten switches after two training visits. Live MAPE 1.60%, pooled replay 4.94%, last same-layout rate 1.79%. |
 | Whisper Small | Two GPU workers, ten switches, one synthetic clip. Separate driver MAPE 2.09%. Automatic GPU placement forecasts remain deferred. |
 | Fresh one-to-eight sweep | Throughput MAPE 4.82%. Seven marginal gains had 6.88% MAPE and 38 messages/s mean absolute error. |
 
-MAPE is the mean absolute percentage error relative to each actual rate. The paper maps A to agx12, B to agx13, C to agx2 and D to agx15. The switch series kept Redis on B. Moving Redis to A with dynamic clocks produced 16.94% error in an earlier eight-case study. Warm revisits cannot resolve that failure. See [the paper](../paper/constellation.pdf) and [verification script](../paper/verify.py).
-
-The [next step](ARCHES.md) is to evaluate candidate placements before a decision. Today the reported placement estimate and the ARCHES recommendation are separate.
+MAPE is the mean absolute percentage error relative to each actual rate. The switch series kept Redis on agx13. Moving Redis to agx12 with dynamic clocks produced 16.94% error in an earlier eight-case study. Warm revisits cannot resolve that failure. The data of these runs is no longer in the repository.
