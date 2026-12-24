@@ -1,0 +1,14 @@
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata:
+  name: order-consumer
+spec:
+  deployment: order-consumer
+  batchSize: 5
+  queue:
+    type: redis
+    address: redis:6379
+    # Only for a single Redis pod dedicated to this workload.
+    dedicatedDeployment: redis
+    stream: orders
+    group: workers

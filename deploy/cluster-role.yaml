@@ -1,0 +1,12 @@
+# Read-only cluster view for the agent: where would one more worker fit? Install once per cluster,
+# then bind it to the agent of each namespace (see README.md). Pod specs of all namespaces become
+# readable to the agent, including plain-text env values. Without the binding the agent still
+# works, but status.nextWorker reports that the check was skipped.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: constellation-agent-nodes
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["list"]

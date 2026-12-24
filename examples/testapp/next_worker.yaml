@@ -1,0 +1,60 @@
+# Workload for next_worker.sh. Redis and the feeder are pinned to agx13. The scheduler places the
+# consumer.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: agx13}
+      containers:
+        - name: redis
+          image: redis:7
+          args: ["--save", "", "--appendonly", "no"]
+          ports: [{containerPort: 6379}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis}
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: feeder}
+spec:
+  nodeSelector: {kubernetes.io/hostname: agx13}
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: feeder
+      image: 192.168.50.16:30500/constellation-testconsumer:dev
+      command: [sleep, infinity]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: testconsumer}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: testconsumer}
+  template:
+    metadata:
+      labels: {app: testconsumer}
+    spec:
+      containers:
+        - name: consumer
+          image: 192.168.50.16:30500/constellation-testconsumer:dev
+          env:
+            - {name: REDIS_HOST, value: redis}
+            - {name: REDIS_PORT, value: "6379"}
+            - {name: STREAM, value: testapp}
+            - {name: GROUP_NAME, value: workers}
+            - {name: LOG_LEVEL, value: WARNING}
+          resources:
+            requests: {cpu: 500m, memory: 128Mi}

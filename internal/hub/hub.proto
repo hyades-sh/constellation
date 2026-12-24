@@ -1,0 +1,81 @@
+syntax = "proto3";
+
+package constellation.hub.v1;
+
+option go_package = "github.com/kemalcanbora/constellation/internal/hub/hubpb";
+
+// Hub decides how much of each application's work goes to which cluster.
+service Hub {
+  // Exchange is called by every agent once per round. The agent dials, so its cluster may be behind NAT.
+  rpc Exchange(Report) returns (Orders);
+}
+
+// Report is what one cluster measured.
+message Report {
+  string cluster = 1;
+  string address = 2;  // where other clusters reach this agent; empty if it takes no work
+  repeated App apps = 3;
+  map<string, double> latency_ms = 4;  // round trip to the other clusters that answered, by name
+  repeated Template templates = 5;  // own applications that may run in other clusters
+  // For people only, the hub does not decide by these. Nodes that take pods; free is what no pod asked for.
+  int32 nodes = 6;
+  double cpu = 7;  // cores
+  double cpu_free = 8;
+  double memory = 9;  // bytes
+  double memory_free = 10;
+}
+
+// Template is what another cluster needs to install an application.
+message Template {
+  string app = 1;
+  bytes spec = 2;  // JSON, read by the agents only
+  string problem = 3;  // why it cannot be installed elsewhere; then there is no spec
+}
+
+// App is one application in one cluster: either its own queue or the work that others send.
+message App {
+  string app = 1;  // namespace/name of the Consumer in its home cluster
+  bool remote = 2;  // reads work from other clusters
+  double slo_ms = 3;
+  double incoming = 4;  // messages/s, including those that the router takes to other clusters
+  double completed = 5;  // messages/s done here
+  int64 backlog = 6;
+  double capacity = 7;  // messages/s of the current workers; 0 if not measured
+  int32 workers = 8;
+  int32 batch = 9;
+  int32 fits = 10;  // how many more workers the free space holds
+  int32 may_add = 11;  // how many more the Consumer allows
+  double share = 12;  // of the cluster that one worker takes, the larger of CPU and memory
+  string problem = 13;  // why this cluster cannot install the application
+  int64 arrived = 14;  // messages that ever arrived, as a counter; for the application's own queue only
+  int64 arrived_ms = 15;  // when it was read, Unix milliseconds
+}
+
+// Orders tell one agent what to do until the next round.
+message Orders {
+  double round_seconds = 1;
+  repeated Flow flows = 2;  // everything else stays at home
+  repeated Load loads = 3;
+  repeated Peer peers = 4;
+  repeated Template templates = 5;  // applications of other clusters
+}
+
+message Flow {
+  string app = 1;
+  string address = 2;
+  double rate = 3;  // messages/s
+}
+
+// Load is work that a Consumer should have enough workers for, beyond what it already sees: what others
+// want to send here, or what this cluster keeps while the rest of its own work leaves.
+message Load {
+  string app = 1;
+  bool remote = 2;
+  double rate = 3;  // messages/s
+  bool prepare = 4;  // work may come soon: have one worker ready
+}
+
+message Peer {
+  string cluster = 1;
+  string address = 2;
+}

@@ -1,0 +1,15 @@
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata:
+  name: whisper
+spec:
+  mode: Observe
+  deployment: whisper
+  batchSize: 1
+  exclusiveJetsonGPU: true
+  maxReplicas: 2
+  queue:
+    type: redis
+    address: redis:6379
+    stream: speech-tr
+    group: whisper

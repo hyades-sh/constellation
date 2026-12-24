@@ -1,0 +1,39 @@
+# The hub, once for all clusters. It keeps nothing on disk and needs no access to Kubernetes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: constellation-hub
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: constellation-hub}
+  template:
+    metadata:
+      labels: {app: constellation-hub}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: hub
+          image: constellation-agent:dev
+          args: [hub, --round=10s]
+          ports: [{containerPort: 7444}, {containerPort: 7445}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 25m, memory: 32Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: constellation-hub
+spec:
+  selector: {app: constellation-hub}
+  ports:
+    - {name: hub, port: 7444}
+    - {name: status, port: 7445}  # read only, for constellation clusters and apps

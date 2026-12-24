@@ -1,0 +1,43 @@
+# Lets this cluster take work from other clusters (see README.md, "Work from another cluster").
+# Every write is on disk before the sender hears about it. The volume lives as long as the pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: constellation-redis
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: constellation-redis}
+  template:
+    metadata:
+      labels: {app: constellation-redis}
+    spec:
+      volumes:
+        - name: data
+          emptyDir: {}
+      containers:
+        - name: redis
+          image: redis:7
+          args: ["--save", "", "--appendonly", "yes", "--appendfsync", "always"]
+          ports: [{containerPort: 6379}]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: constellation-redis
+spec:
+  selector: {app: constellation-redis}
+  ports: [{port: 6379}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: constellation-agent
+spec:
+  selector: {app: constellation-agent}
+  ports: [{name: transfer, port: 7443}]

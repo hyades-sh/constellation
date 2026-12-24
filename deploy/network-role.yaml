@@ -1,0 +1,28 @@
+# Installed by init (APP = constellation-hub) and join (constellation-agent). The connection to the other clusters
+# runs next to the program and keeps its identity in one Secret, the only one that it may read.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: APP
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: APP-network
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["APP-network"]
+    verbs: ["get", "update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: APP-network
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: APP-network
+subjects:
+  - kind: ServiceAccount
+    name: APP

@@ -1,0 +1,161 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: consumers.constellation.io
+spec:
+  group: constellation.io
+  scope: Namespaced
+  names:
+    plural: consumers
+    singular: consumer
+    kind: Consumer
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - {name: Mode, type: string, jsonPath: .spec.mode}
+        - {name: Phase, type: string, jsonPath: .status.phase}
+        - {name: Ready, type: integer, jsonPath: .status.readyReplicas}
+        - {name: Suggested, type: integer, jsonPath: .status.recommendedReplicas}
+        - {name: Source, type: string, jsonPath: .status.recommendationSource}
+        - {name: Capacity, type: number, jsonPath: .status.capacityMsgPerSec}
+        - {name: Profile, type: string, jsonPath: .status.profileState}
+        - {name: Forecast, type: number, jsonPath: .status.forecastMsgPerSec}
+        - {name: Next, type: string, jsonPath: .status.nextWorker.bestNode}
+        - {name: Plan, type: integer, jsonPath: .status.nextWorker.plan.replicas}
+        - {name: Updated, type: date, jsonPath: .status.lastUpdated}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [deployment, queue]
+              x-kubernetes-validations:
+                - rule: "self.minReplicas <= self.maxReplicas"
+                  message: minReplicas cannot exceed maxReplicas
+                - rule: "self.metrics == 'TestApp' || has(self.batchSize)"
+                  message: Stream metrics require the consumer's fixed batchSize
+              properties:
+                mode: {type: string, enum: [Observe, Auto], default: Observe}
+                deployment: {type: string, minLength: 1, maxLength: 253}
+                metrics: {type: string, enum: [Stream, TestApp], default: Stream}
+                exclusiveJetsonGPU: {type: boolean, default: false}
+                batchSize: {type: integer, enum: [1, 5, 10, 20]}
+                minReplicas: {type: integer, minimum: 1, default: 1}
+                maxReplicas: {type: integer, minimum: 1, default: 8}
+                slo: {type: string, default: 2s, pattern: '^[1-9][0-9]*(ms|s|m)$'}
+                forward:
+                  type: object
+                  required: [address]
+                  properties:
+                    address: {type: string, minLength: 1}
+                remote:   # other clusters may install the application
+                  type: object
+                  required: [env]
+                  properties:
+                    maxReplicas: {type: integer, minimum: 1, default: 8}
+                    env:   # names of the variables that tell the workers where the queue is
+                      type: object
+                      required: [host, stream]
+                      properties:
+                        host: {type: string, minLength: 1}
+                        port: {type: string, minLength: 1}
+                        stream: {type: string, minLength: 1}
+                queue:
+                  type: object
+                  required: [type, address, stream, group]
+                  properties:
+                    type: {type: string, enum: [redis]}
+                    address: {type: string, minLength: 1}
+                    stream: {type: string, minLength: 1}
+                    group: {type: string, minLength: 1}
+                    dedicatedDeployment: {type: string, minLength: 1}
+            status:
+              type: object
+              properties:
+                observedGeneration: {type: integer, format: int64}
+                phase: {type: string}
+                message: {type: string}
+                lastUpdated: {type: string, format: date-time}
+                readyReplicas: {type: integer}
+                recommendedReplicas: {type: integer}
+                recommendationSource: {type: string, enum: [Plan, ARCHES]}
+                archesReplicas: {type: integer}
+                lastScale: {type: string}
+                expertReplicas: {type: integer}
+                floorReplicas: {type: integer}
+                recommendedBatch: {type: integer}
+                batchSize: {type: integer}
+                saturated: {type: boolean}
+                incomingMsgPerSec: {type: number}
+                forwardedMsgPerSec: {type: number}
+                completedMsgPerSec: {type: number}
+                forecastMsgPerSec: {type: number}
+                placement: {type: string}
+                capacityMsgPerSec: {type: number}
+                backlog: {type: integer, format: int64}
+                profileState: {type: string}
+                profileSource: {type: string}
+                profileMessage: {type: string}
+                nextWorker:
+                  type: object
+                  properties:
+                    state: {type: string, enum: [Evaluated, Skipped]}
+                    message: {type: string}
+                    needed: {type: boolean}
+                    currentMsgPerSec: {type: number}
+                    currentSource: {type: string, enum: [Measured, Model]}
+                    requiredMsgPerSec: {type: number}
+                    bestNode: {type: string}
+                    deficitMsgPerSec: {type: number}
+                    plan:
+                      type: object
+                      properties:
+                        replicas: {type: integer}
+                        nodes:
+                          type: array
+                          items: {type: string}
+                        forecastMsgPerSec: {type: number}
+                        meetsRequired: {type: boolean}
+                        message: {type: string}
+                    unverifiedConstraints:
+                      type: array
+                      items: {type: string}
+                    candidates:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          node: {type: string}
+                          forecastMsgPerSec: {type: number}
+                          gainMsgPerSec: {type: number}
+                          source: {type: string}
+                          skipped: {type: string}
+                nodeSamples:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                costPerMessage:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                profileHistory:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                fleetProfile:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                learned:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                profile:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
+                checkpoint:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true

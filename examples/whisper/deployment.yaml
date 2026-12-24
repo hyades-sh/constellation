@@ -1,0 +1,36 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: whisper
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: whisper}
+  template:
+    metadata:
+      labels: {app: whisper}
+    spec:
+      runtimeClassName: nvidia
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 90
+      nodeSelector: {kubernetes.io/hostname: agx15}
+      containers:
+        - name: worker
+          image: 192.168.50.16:30500/archergraph-asr:20261205-201125
+          command: ["python3","-u","/worker/worker.py"]
+          env:
+            - {name: LANGUAGE, value: tr}
+            - {name: STREAM, value: speech-tr}
+            - {name: REDIS_URL, value: "redis://redis:6379"}
+          resources:
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {nvidia.com/gpu: 1}
+          readinessProbe:
+            exec: {command: ["test","-f","/tmp/whisper-ready"]}
+            periodSeconds: 4
+          volumeMounts:
+            - {name: code, mountPath: /worker, readOnly: true}
+      volumes:
+        - name: code
+          configMap: {name: whisper-code}

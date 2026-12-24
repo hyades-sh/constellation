@@ -1,0 +1,39 @@
+# Consumer that the agent scales by itself. next_auto.py applies it. No replicas field: the agent
+# owns the count.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: testconsumer-auto}
+spec:
+  selector:
+    matchLabels: {app: testconsumer-auto}
+  template:
+    metadata:
+      labels: {app: testconsumer-auto}
+    spec:
+      schedulerName: constellation
+      terminationGracePeriodSeconds: 4
+      containers:
+        - name: consumer
+          image: 192.168.50.16:30500/constellation-testconsumer:dev
+          env:
+            - {name: REDIS_HOST, value: redis}
+            - {name: REDIS_PORT, value: "6379"}
+            - {name: STREAM, value: testapp}
+            - {name: GROUP_NAME, value: workers}
+            - {name: LOG_LEVEL, value: WARNING}
+          resources:
+            requests: {cpu: 500m, memory: 128Mi}
+---
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata: {name: testconsumer-auto}
+spec:
+  mode: Auto
+  deployment: testconsumer-auto
+  metrics: TestApp
+  queue:
+    type: redis
+    address: redis:6379
+    dedicatedDeployment: redis
+    stream: testapp
+    group: workers

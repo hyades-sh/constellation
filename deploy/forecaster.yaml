@@ -1,0 +1,46 @@
+# Load forecasts for the hub (forecaster/). Optional: without it the hub acts when the load is there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: constellation-forecaster
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: constellation-forecaster}
+  template:
+    metadata:
+      labels: {app: constellation-forecaster}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      containers:
+        - name: forecaster
+          image: constellation-forecaster:dev
+          ports: [{containerPort: 8080}]
+          env:
+            - {name: OMP_NUM_THREADS, value: "2"}  # one forecast a minute should not slow down its neighbours
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 500m, memory: 2500Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: constellation-forecaster
+spec:
+  selector: {app: constellation-forecaster}
+  ports: [{port: 8080}]

@@ -1,0 +1,27 @@
+# Write permissions for Consumers with mode: Auto, in this namespace only. Not needed for Observe.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: constellation-agent-auto
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "update"]
+  - apiGroups: [""]
+    resources: ["pods"]   # marks the workers to remove first
+    verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["pods/binding"]   # places workers that use schedulerName: constellation
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: constellation-agent-auto
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: constellation-agent-auto
+subjects:
+  - kind: ServiceAccount
+    name: constellation-agent

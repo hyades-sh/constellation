@@ -1,0 +1,79 @@
+# The application in its home cluster: a queue that nothing else uses, a load generator and workers that read it.
+# joined.sh fills in NODE and IMAGE. Two workers at most: a cluster without free space.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: redis}
+spec:
+  selector:
+    matchLabels: {app: redis}
+  template:
+    metadata:
+      labels: {app: redis}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: NODE}
+      containers:
+        - name: redis
+          image: redis:7
+          args: ["--save", "", "--appendonly", "no"]
+          ports: [{containerPort: 6379}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: redis}
+spec:
+  selector: {app: redis}
+  ports: [{port: 6379}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: feeder}
+spec:
+  nodeSelector: {kubernetes.io/hostname: NODE}
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: feeder
+      image: IMAGE
+      command: [sleep, infinity]
+---
+# No replicas field: the agent owns the count.
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: testconsumer}
+spec:
+  selector:
+    matchLabels: {app: testconsumer}
+  template:
+    metadata:
+      labels: {app: testconsumer}
+    spec:
+      schedulerName: constellation
+      terminationGracePeriodSeconds: 4
+      containers:
+        - name: consumer
+          image: IMAGE
+          env:
+            - {name: REDIS_HOST, value: redis}
+            - {name: REDIS_PORT, value: "6379"}
+            - {name: STREAM, value: testapp}
+            - {name: GROUP_NAME, value: workers}
+            - {name: LOG_LEVEL, value: WARNING}
+          resources:
+            requests: {cpu: 500m, memory: 128Mi}
+---
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata: {name: testconsumer}
+spec:
+  mode: Auto
+  deployment: testconsumer
+  minReplicas: 2
+  maxReplicas: 2
+  metrics: TestApp
+  queue:
+    type: redis
+    address: redis:6379
+    dedicatedDeployment: redis
+    stream: testapp
+    group: workers
+  remote:
+    env: {host: REDIS_HOST, port: REDIS_PORT, stream: STREAM}
