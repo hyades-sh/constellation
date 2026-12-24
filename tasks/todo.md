@@ -724,5 +724,5 @@ Known so far: at 13:54 the workers waited for Redis, a PING took 8 ms, and Redis
       examples/whisper, deploy/testapp.yaml. Older entries above still name them; they are in the archive.
 - [x] One end-to-end test remains: examples/testapp (joined.sh, hub.py, app.yaml, consumer/). Tried only against stubs and a
       local Redis so far, not on the real clusters.
-- [ ] forward.py, next_compare.py, next_worker.yaml, next_auto.yaml are no longer used by anything. Ask the owner, then remove.
+- [x] forward.py, next_compare.py, next_worker.yaml, next_auto.yaml removed too (owner, 22:47).
 - [ ] A new paper starts from zero, if there is one.
