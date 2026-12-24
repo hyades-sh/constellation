@@ -1,7 +1,7 @@
 # Constellation
 
 Your workers take messages from a queue. Sometimes more messages arrive than one Kubernetes cluster can handle, while
-another cluster has nothing to do. Constellation sends the part that is too much to the other cluster. The goal: every
+other clusters have free space. Constellation sends the part that is too much to them. The goal: every
 message is done in time, with as few workers as possible.
 
 ## What you get
@@ -10,29 +10,30 @@ You install it once and tell it which application to look after. From then on:
 
 - **The right number of workers.** Not too few, so messages do not wait. Not too many, so nothing is wasted. You do not
   set the number any more.
-- **Help from other clusters.** When yours is full, the rest of the work is done elsewhere. When the load falls, the work
-  stays at home again and the helpers stop after ten minutes without work.
+- **Help from other clusters.** When one cluster is full, the rest of its work is done in others. When the load falls, nothing
+  is sent any more and the helpers stop after ten minutes without work.
 - **A view of it all.** `constellation apps` shows who does what:
 
 ```
-my-app/orders: 1500 messages/s arrive in edge-1
-  CLUSTER  WORKERS  DOES    CAN DO  WAITING  SENT THERE
-  edge-1   2        1000/s  1000/s  40       -
-  lab      4        500/s   900/s   5        500/s
+my-app/orders: 1500 messages/s arrive in cluster-1
+  CLUSTER    WORKERS  DOES   CAN DO  WAITING  SENT THERE
+  cluster-1  2        910/s  1000/s  40       -
+  cluster-2  4        590/s  700/s   5        590/s
 ```
 
-In this example 1500 messages arrive every second. `edge-1` can do 1000 of them, so `lab` does the other 500.
+In this example 1500 messages arrive every second in `cluster-1`. It can do 1000 and keeps a tenth of that free as a
+reserve. `cluster-2` does the rest.
 
 You do not change your producers or your workers, and there is no training and no test load.
 
 ### Does it work?
 
-One run each on two real clusters: a PC at home that got 5% more than it can do, and four Jetsons in a lab that helped.
-About 2 million messages in three minutes. "Late" means later than 2 seconds.
+One run each on two real clusters in different places. `cluster-1`, a PC, got 5% more than it can do. `cluster-2`, four
+Jetsons, helped. About 2 million messages in three minutes. "Late" means later than 2 seconds.
 
 | | Late without help | Late with help | Lost |
 |---|---|---|---|
-| Application already running in the lab, SSH tunnel | 89% | 1% | 0 |
+| Application already running in `cluster-2`, SSH tunnel | 89% | 1% | 0 |
 | Application had to be installed first, over Headscale | 83% | 19% | 0 |
 
 Starting the application in the other cluster takes time, and messages are late until it runs. The optional forecast
@@ -41,14 +42,14 @@ starts it earlier. Help also costs workers: in the second run 1344 worker-second
 ### When it helps
 
 - Good fit: the load goes up and down, one cluster is sometimes full, and another one has free space.
-- No gain: your cluster always keeps up, or all clusters are full at the same time.
+- No gain: every cluster always keeps up, or all clusters are full at the same time.
 - Not for: web requests that a user waits for.
 
 ## How it works
 
 1. **Measure.** The agent in each cluster watches the queue and the workers during normal work. When the workers are
-   busy, it counts how many messages they finish per second. So it learns, for example, that two workers here do 1000 messages
-   per second. That is the capacity. Each cluster and each application has its own, because machines differ.
+   busy, it counts how many messages they finish per second. So it learns, for example, that two workers in `cluster-1` do
+   1000 messages per second. That is the capacity. Each cluster and each application has its own, because machines differ.
 2. **Choose the number of workers.** This is what ARCHES does. Every five seconds it looks at how much arrives, how much
    waits and what the workers can do, and picks a number of workers. It uses two models that are already trained and come
    with the agent. The measured capacity is the safety net, so that it does not pick too few. If the agent already knows
@@ -56,9 +57,61 @@ starts it earlier. Help also costs workers: in the second run 1344 worker-second
 3. **Share.** Every ten seconds the agents report to the hub, one small program in one of the clusters. If a cluster cannot
    do its work even with more workers, the hub decides how much leaves and where it goes.
 4. **Move.** The agents send the messages directly to each other, encrypted. The hub never sees them. A message leaves
-   the home queue only after the other cluster has saved it.
+   its first queue only after the other cluster has saved it.
 
 If the hub is off, every cluster goes on alone.
+
+## How does it decide where workers run?
+
+Three questions, one after the other.
+
+**1. Can the cluster do it alone?** Every cluster does its own work first. As long as it keeps up, also by adding workers,
+nothing leaves. Only what is too much goes to other clusters.
+
+**2. Which cluster helps?** The hub leaves out every cluster that
+
+- is not connected,
+- has no free CPU or memory for another worker, or
+- is too far away or too slow, so that a message would take longer than its time limit (`slo`).
+
+From the others it takes the one that needs the fewest additional resources for this work. If one is not enough, the next
+one gets the rest. If several applications need help, the one with the shortest time limit chooses first.
+
+Example: `cluster-1` has 500 messages per second too much, and each may take 200 ms.
+
+| | One worker does | Workers needed | Part of the cluster | Time per message | |
+|---|---|---|---|---|---|
+| `cluster-2` | 150/s | 4 | 10% | 53 ms | **chosen** |
+| `cluster-3` | 300/s | 2 | 25% | 47 ms | costs more |
+| `cluster-4` | 600/s | 1 | 5% | 198 ms | too far away |
+
+The tenth that stays free as a reserve is included. If the application never ran in a cluster, its speed there is not
+known. The hub then assumes the slowest worker that it knows, and corrects this as soon as the workers there are measured.
+
+**3. How many workers, and on which node?** The hub does not decide this. The agent in that cluster does:
+
+- *How many:* it starts with one worker. When that one is ready, the first messages come, and ARCHES adds more as needed.
+- *Which node:* for each node the agent estimates how many messages per second one more worker there would add, and takes
+  the best one. For this, put `schedulerName: constellation` into the pod template of your Deployment. Without it,
+  Kubernetes chooses the node.
+
+## Is it a load balancer?
+
+Not quite. It does share work, but a load balancer spreads requests over servers that are already running.
+
+| | Load balancer | Constellation |
+|---|---|---|
+| What it shares | Requests, for example HTTP | Messages in a queue |
+| When | For every request | Only when a cluster cannot keep up |
+| By what | Usually turns, weights or the number of open requests | Measured capacity, time limit and distance |
+| Number of workers | Does not change it | Sets it |
+| Application not running there | Cannot send there | Installs it first, if you allow it |
+
+With the numbers from the first example: a load balancer that sends half of the 1500 messages to each side gives 750 to
+`cluster-2`. It can only do 700, so messages pile up there while `cluster-1` has free capacity. Constellation sends only
+what `cluster-1` cannot do. If the load falls to 800, it sends nothing.
+
+So it is closer to a load balancer and an autoscaler in one, made for queues.
 
 ## What you need
 
@@ -101,26 +154,32 @@ few minutes.
 headscale preauthkeys create --user <id> --reusable --expiration 3h
 ```
 
-Then, for the cluster that will run the hub:
+Then install the hub in one of the clusters, here `cluster-1`:
 
 ```sh
 export HEADSCALE_KEY=<key>
-constellation --context hub-cluster init --headscale https://headscale.example.com --image "$IMAGE"
+constellation --context cluster-1 init --headscale https://headscale.example.com --image "$IMAGE"
 ```
 
 `--context` is the name of the cluster in your kubeconfig, as with kubectl.
 
 ## 3. Connect the clusters
 
-For each cluster, write a token file and join with it. The hub's cluster can join too, with a token of its own.
+Each cluster needs a token file of its own, also the one with the hub. In this example the work arrives in `cluster-1`,
+and `cluster-2` helps:
 
 ```sh
-constellation --context hub-cluster token --name edge-1 --out edge-1.token
-constellation --context edge-1 join --token-file edge-1.token --image "$IMAGE" --namespace my-app --install-apps
-rm edge-1.token
+constellation --context cluster-1 token --name cluster-1 --out cluster-1.token
+constellation --context cluster-1 token --name cluster-2 --out cluster-2.token
+constellation --context cluster-1 join --token-file cluster-1.token --image "$IMAGE" --namespace my-app
+constellation --context cluster-2 join --token-file cluster-2.token --image "$IMAGE" --install-apps
+rm cluster-1.token cluster-2.token
 ```
 
-- `--namespace` is the namespace of your application. The agent only looks after applications in its own namespace.
+Any number of clusters can join in the same way.
+
+- `--namespace` is the namespace of your application. The agent only looks after applications in its own namespace. For a
+  cluster that only helps, leave it out.
 - `--install-apps` lets this cluster start applications of the other clusters. Without it, it only sends work away or
   takes work for applications that you installed there yourself.
 - The token file is secret. Whoever has it can join under that name.
@@ -155,7 +214,7 @@ spec:
 ```
 
 ```sh
-kubectl --context edge-1 -n my-app apply -f consumer.yaml
+kubectl --context cluster-1 -n my-app apply -f consumer.yaml
 ```
 
 | Field | Meaning |
@@ -170,9 +229,9 @@ kubectl --context edge-1 -n my-app apply -f consumer.yaml
 ## 5. Look at it
 
 ```sh
-constellation --context hub-cluster clusters
-constellation --context hub-cluster apps
-kubectl --context edge-1 -n my-app get consumers.constellation.io
+constellation --context cluster-1 clusters
+constellation --context cluster-1 apps
+kubectl --context cluster-1 -n my-app get consumers.constellation.io
 ```
 
 `clusters` shows the connected clusters, their free space and how far apart they are. `apps` shows the table from above:
@@ -188,12 +247,12 @@ The last command shows one cluster: the number of workers, the number that the a
 
 ## Forecast (optional)
 
-With a forecast, the other cluster has a worker ready before the load comes. Build the image and give it to `init`:
+With a forecast, another cluster has a worker ready before the load comes. Build the image and give it to `init`:
 
 ```sh
 docker build -t registry.example.com/constellation-forecaster:v1 forecaster
 docker push registry.example.com/constellation-forecaster:v1
-constellation --context hub-cluster init --headscale https://headscale.example.com --image "$IMAGE" \
+constellation --context cluster-1 init --headscale https://headscale.example.com --image "$IMAGE" \
   --forecaster registry.example.com/constellation-forecaster:v1
 ```
 
@@ -204,11 +263,12 @@ It needs about 2.5 GB of memory and no GPU.
 The hub's cluster comes last:
 
 ```sh
-constellation --context edge-1 leave --namespace my-app
-constellation --context hub-cluster leave --hub
+constellation --context cluster-2 leave
+constellation --context cluster-1 leave --namespace my-app
+constellation --context cluster-1 leave --hub
 ```
 
-`leave` first finishes the work of other clusters. Your applications stay. Run it once for each namespace that you used. Afterwards delete the nodes and the key on the
+`leave` first finishes the work of other clusters. Your applications stay. Afterwards delete the nodes and the key on the
 Headscale server.
 
 ## Limits
