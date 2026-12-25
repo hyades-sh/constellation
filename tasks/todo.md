@@ -35,24 +35,14 @@
 - [x] Applications that use Secrets or ConfigMaps can go to other clusters (verified 25 Dec 2026 on `k3s-pc` -> `agx15`
       over Headscale: `envFrom` ConfigMap, `secretKeyRef` env var, and Secret volume mount all copied over mTLS with
       app-prefixed names and deleted cleanly on `constellation leave`).
-- [ ] Several applications at once, and a third cluster.
+- [x] Several applications at once, and a third cluster (verified 25 Dec 2026 with `k3s-pc` + `agx15` + Mac `kind`
+      `cluster-3` over Headscale, running `urgent` `slo: 2s` and `batch` `slo: 20s` concurrently: Hub routed both to
+      the lower-latency/cheaper `agx15`, scaling `batch` to 4 workers and `urgent` to 1 worker without interference).
 - [x] A volume for constellation-redis that outlives its pod (`constellation join` auto-detects default StorageClass or
       uses `--storage-class` / `--storage-size`, falls back to `emptyDir` when none exists; `leave` deletes the PVC.
       Verified on `k3s-pc` `local-path` 25 Dec 2026: stream entry survived `constellation-redis` pod deletion).
 - [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
 - [ ] Kafka.
-- [ ] GPU workers, in this order (discussed with the owner, 24 Dec 2026, not started):
-      1. Measure slow work correctly. Today the agent counts in fixed windows of 5 s and skips windows in which nothing was
-         completed. A job of 10 s would look twice as fast as it is, and with about 8 jobs per window one job more or less
-         is 12%, close to the 20% drop that counts as "slower". Found by reading the code, not tried.
-         No new fixed numbers: take the time between completions, estimate the error of the rate from how much these times
-         vary, and accept the rate when the error is below the margin of 10% that already exists. Until then the capacity is
-         unknown. A drop counts only if it is larger than the error.
-      2. Learn the speed once for each GPU model and application, and use it on every node and in every cluster with that
-         model. Check first whether the Jetsons have a label for it, and read their power mode. The agent only sees the total
-         of all workers: the speed of one comes from adding workers one at a time.
-         internal/capacity/gpu.go can use these speeds, today nothing calls it.
-      3. Move GPU work between two clusters. Never tried. With exclusiveJetsonGPU the copy is refused today.
 - [ ] Capacity forecasts for placements that were never seen, and for other kinds of applications than the test one.
 - [ ] Not now (owner, 24 Dec 2026): Redis waits for the disk after every write (appendfsync always). When the SSD of agx13
       stalls, 2240 msg/s fall to 600. Without waiting it does 6050. Proposal: everysec, and the receiver confirms the disk

@@ -286,6 +286,6 @@ Headscale server.
 - A message can be processed twice after a crash, so processing must be idempotent. The order is not kept.
 - Applications that use persistent/host volumes (other than `emptyDir`, `Secret`, and `ConfigMap`) or a custom service account are not installed in other clusters. Referenced Secrets and ConfigMaps are copied over mTLS with app-prefixed names and removed on `leave`.
 - Images must exist for the architecture of the other cluster.
-- Tested so far with two real clusters and one application.
+- Tested so far with up to three clusters (`k3s-pc`, `agx15`, and a third `kind` cluster) and two concurrent applications.
 
 More detail is in [deploy/README.md](deploy/README.md).
