@@ -95,6 +95,9 @@ func (s *setup) remove(ctx context.Context, in *kube.Installer, hub bool) error 
 			return err
 		}
 	}
+	if err := in.DeleteCopiedConfigs(ctx); err != nil {
+		return err
+	}
 	remove := func(app string, files ...string) error {
 		objects, err := manifest(files, "APP", app)
 		if err != nil {

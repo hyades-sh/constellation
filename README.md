@@ -187,6 +187,8 @@ Any number of clusters can join in the same way.
   cluster that only helps, leave it out.
 - `--install-apps` lets this cluster start applications of the other clusters. Without it, it only sends work away or
   takes work for applications that you installed there yourself.
+- `--storage-class` / `--storage-size` (default `1Gi`): `constellation-redis` automatically uses a PersistentVolumeClaim
+  when the cluster has a default StorageClass (so queued work survives pod restarts), and falls back to `emptyDir` otherwise.
 - The token file is secret. Whoever has it can join under that name.
 
 ## 4. Add your application
@@ -229,6 +231,8 @@ kubectl --context cluster-1 -n my-app apply -f consumer.yaml
 | `batchSize` | How many messages a worker reads at once: 1, 5, 10 or 20 |
 | `slo` | How long a message may take, from the queue to done |
 | `queue.dedicatedDeployment` | The Redis Deployment, if only this application uses it. Otherwise leave it out |
+| `queue.secretRef` | Optional Secret in the same namespace with `password` (and optional `username`, `ca.crt`) for Redis auth / TLS |
+| `queue.tls` | Set `true` to connect to Redis over TLS (uses `ca.crt` from `queue.secretRef` if present, else system CAs) |
 | `remote.env` | The variables that tell your workers where the queue is. Another cluster starts them with its own values. Without `remote`, no other cluster installs the application |
 
 ## 5. Look at it
@@ -280,7 +284,7 @@ Headscale server.
 
 - Only Redis Streams (optional password/ACL via `queue.secretRef` and TLS via `queue.tls: true`).
 - A message can be processed twice after a crash, so processing must be idempotent. The order is not kept.
-- Applications that use Secrets, ConfigMaps, volumes (except `emptyDir`) or a service account are not installed in other clusters.
+- Applications that use persistent/host volumes (other than `emptyDir`, `Secret`, and `ConfigMap`) or a custom service account are not installed in other clusters. Referenced Secrets and ConfigMaps are copied over mTLS with app-prefixed names and removed on `leave`.
 - Images must exist for the architecture of the other cluster.
 - Tested so far with two real clusters and one application.
 

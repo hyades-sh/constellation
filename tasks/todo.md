@@ -32,8 +32,18 @@
 - [x] Redis with a password (and TLS): added `spec.queue.secretRef` (`password`, optional `username`, optional `ca.crt`)
       and `spec.queue.tls` to CRD, agent, profiler, and router, plus namespace-scoped `secrets: [get]` RBAC.
       Verified with unit tests (`TestRedisOptions`) and on `k3s-pc` with `--requirepass` Redis + Secret (25 Dec 2026).
-- [ ] Applications that use Secrets or ConfigMaps can go to other clusters. It was closed until the connections were
-      encrypted. They are now.
+- [ ] Applications that use Secrets or ConfigMaps can go to other clusters (code & unit tests done; real two-cluster
+      verification pending).
+      - [x] Updated `kube.NotPortable` (`internal/kube/copy.go`) to allow Secret/ConfigMap in `envFrom`, `env.valueFrom`,
+            and `volumes`, and added `ReferencedConfigs`, `RewriteConfigRefs`, `ConfigMap`, `EnsureSecret`,
+            `EnsureConfigMap`, and `DeleteCopiedConfigs`.
+      - [x] Updated RBAC in `deploy/agent.yaml` and `deploy/install-role.yaml`.
+      - [x] Wired into `internal/cli/install.go` (bundled in `appTemplate` over mTLS, prefixed copies created before
+            Deployment install) and `internal/cli/leave.go` (cleaned up on `leave`).
+      - [x] Added unit tests (`TestNotPortable`, `TestReferencedAndRewriteConfigs`, `TestAdapt`) and verified with
+            `go vet ./...` and `go test ./...`.
+      - [ ] Verify on real clusters (`k3s-pc` -> `agx15` over Headscale) with a Consumer whose Deployment uses a Secret
+            and a ConfigMap.
 - [ ] Several applications at once, and a third cluster.
 - [x] A volume for constellation-redis that outlives its pod (`constellation join` auto-detects default StorageClass or
       uses `--storage-class` / `--storage-size`, falls back to `emptyDir` when none exists; `leave` deletes the PVC.

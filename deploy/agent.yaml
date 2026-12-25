@@ -27,7 +27,7 @@ rules:
     resources: ["pods"]
     verbs: ["list"]
   - apiGroups: [""]
-    resources: ["secrets"]
+    resources: ["secrets", "configmaps"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

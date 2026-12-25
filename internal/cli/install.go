@@ -40,13 +40,21 @@ type remoteSpec struct {
 }
 
 // appTemplate is what the agent of another cluster needs to install an application.
+type copiedConfigMap struct {
+	Data       map[string]string `json:"data,omitempty"`
+	BinaryData map[string][]byte `json:"binaryData,omitempty"`
+}
+
+// appTemplate is what travels inside hubpb.Template.Spec (encrypted end-to-end via mTLS).
 type appTemplate struct {
-	Pod     corev1.PodSpec `json:"pod"`
-	Remote  remoteSpec     `json:"remote"`
-	Metrics string         `json:"metrics"`
-	Batch   int            `json:"batch"`
-	SLO     string         `json:"slo"`
-	Group   string         `json:"group"`
+	Pod        corev1.PodSpec               `json:"pod"`
+	Remote     remoteSpec                   `json:"remote"`
+	Metrics    string                       `json:"metrics"`
+	Batch      int                          `json:"batch"`
+	SLO        string                       `json:"slo"`
+	Group      string                       `json:"group"`
+	Secrets    map[string]map[string][]byte `json:"secrets,omitempty"`
+	ConfigMaps map[string]copiedConfigMap   `json:"configMaps,omitempty"`
 }
 
 // template describes an application of this cluster for the others; nil if it stays here.
@@ -74,9 +82,49 @@ func (a agent) template(ctx context.Context, obj *unstructured.Unstructured) *hu
 		out.Problem = fmt.Sprintf("%s is %q, but the queue is %q", env.Stream, v, spec.Queue.Stream)
 	}
 	if out.Problem == "" {
-		out.Spec, err = json.Marshal(appTemplate{*pod, *spec.Remote, spec.Metrics, spec.BatchSize, spec.SLO, spec.Queue.Group})
-		if err != nil {
-			out.Problem = err.Error()
+		tpl := appTemplate{Pod: *pod, Remote: *spec.Remote, Metrics: spec.Metrics, Batch: spec.BatchSize, SLO: spec.SLO, Group: spec.Queue.Group}
+		secRefs, cmRefs := kube.ReferencedConfigs(pod)
+		if len(secRefs) > 0 {
+			tpl.Secrets = map[string]map[string][]byte{}
+			for secName, required := range secRefs {
+				data, err := a.cluster.Secret(ctx, obj.GetNamespace(), secName)
+				if err != nil {
+					out.Problem = fmt.Sprintf("read Secret %s: %v", secName, err)
+					break
+				}
+				if data == nil {
+					if required {
+						out.Problem = fmt.Sprintf("Secret %s not found", secName)
+						break
+					}
+					continue
+				}
+				tpl.Secrets[secName] = data
+			}
+		}
+		if out.Problem == "" && len(cmRefs) > 0 {
+			tpl.ConfigMaps = map[string]copiedConfigMap{}
+			for cmName, required := range cmRefs {
+				data, bin, err := a.cluster.ConfigMap(ctx, obj.GetNamespace(), cmName)
+				if err != nil {
+					out.Problem = fmt.Sprintf("read ConfigMap %s: %v", cmName, err)
+					break
+				}
+				if data == nil && bin == nil {
+					if required {
+						out.Problem = fmt.Sprintf("ConfigMap %s not found", cmName)
+						break
+					}
+					continue
+				}
+				tpl.ConfigMaps[cmName] = copiedConfigMap{Data: data, BinaryData: bin}
+			}
+		}
+		if out.Problem == "" {
+			out.Spec, err = json.Marshal(tpl)
+			if err != nil {
+				out.Problem = err.Error()
+			}
 		}
 	}
 	return out
@@ -207,7 +255,7 @@ func (in *installer) tend(ctx context.Context, st *installed) (*hubpb.App, error
 	if why := kube.NotPortable(&spec.Pod); why != "" {
 		return nil, fmt.Errorf("%s", why)
 	}
-	pod := in.adapt(spec, stream)
+	pod := in.adapt(name, spec, stream)
 	sum := sha256.Sum256(append([]byte(in.queue+in.registry), t.Spec...))
 	version := hex.EncodeToString(sum[:8])
 
@@ -228,6 +276,9 @@ func (in *installer) tend(ctx context.Context, st *installed) (*hubpb.App, error
 	}
 	switch {
 	case have == nil && wanted && now.After(st.retry):
+		if err := in.ensureConfigs(ctx, name, spec); err != nil {
+			return nil, err
+		}
 		if err := in.a.cluster.Install(ctx, in.ns, name, version, pod); err != nil {
 			return nil, err
 		}
@@ -238,6 +289,9 @@ func (in *installer) tend(ctx context.Context, st *installed) (*hubpb.App, error
 		log.Printf("%s: installed as %s", t.App, name)
 	case have == nil:
 	case have.Version != version:
+		if err := in.ensureConfigs(ctx, name, spec); err != nil {
+			return nil, err
+		}
 		if err := in.a.cluster.Install(ctx, in.ns, name, version, pod); err != nil {
 			return nil, err
 		}
@@ -301,13 +355,28 @@ func (in *installer) stop(ctx context.Context, name string) error {
 	return in.a.cluster.Scale(ctx, in.ns, name, 0, nil)
 }
 
+func (in *installer) ensureConfigs(ctx context.Context, prefix string, t appTemplate) error {
+	for secName, data := range t.Secrets {
+		if err := in.a.cluster.EnsureSecret(ctx, in.ns, kube.CopyConfigName(prefix, secName), data); err != nil {
+			return fmt.Errorf("copy Secret %s: %w", secName, err)
+		}
+	}
+	for cmName, cm := range t.ConfigMaps {
+		if err := in.a.cluster.EnsureConfigMap(ctx, in.ns, kube.CopyConfigName(prefix, cmName), cm.Data, cm.BinaryData); err != nil {
+			return fmt.Errorf("copy ConfigMap %s: %w", cmName, err)
+		}
+	}
+	return nil
+}
+
 // adapt lets the pods read the queue of this cluster and leaves the choice of the node to the agent.
-func (in *installer) adapt(t appTemplate, stream string) corev1.PodSpec {
+func (in *installer) adapt(prefix string, t appTemplate, stream string) corev1.PodSpec {
 	pod := *t.Pod.DeepCopy()
 	host, port, _ := net.SplitHostPort(in.queue)
 	kube.SetEnv(&pod, t.Remote.Env.Host, host)
 	kube.SetEnv(&pod, t.Remote.Env.Port, port)
 	kube.SetEnv(&pod, t.Remote.Env.Stream, stream)
+	kube.RewriteConfigRefs(&pod, prefix)
 	if in.registry != "" {
 		kube.UseRegistry(&pod, in.registry)
 	}

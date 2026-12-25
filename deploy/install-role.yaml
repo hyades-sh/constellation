@@ -11,6 +11,9 @@ rules:
   - apiGroups: ["constellation.io"]
     resources: ["consumers"]
     verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
+    verbs: ["get", "list", "create", "update", "delete", "deletecollection"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
