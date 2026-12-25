@@ -278,7 +278,7 @@ Headscale server.
 
 ## Limits
 
-- Only Redis Streams, and only a Redis without a password.
+- Only Redis Streams (optional password/ACL via `queue.secretRef` and TLS via `queue.tls: true`).
 - A message can be processed twice after a crash, so processing must be idempotent. The order is not kept.
 - Applications that use Secrets, ConfigMaps, volumes (except `emptyDir`) or a service account are not installed in other clusters.
 - Images must exist for the architecture of the other cluster.

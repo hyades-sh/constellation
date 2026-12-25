@@ -173,7 +173,11 @@ func (a agent) collect(ctx context.Context, obj *unstructured.Unstructured, node
 	}
 	o.commandStats = true
 	o.localNode = node
-	r := redis.NewClient(&redis.Options{Addr: o.addr, MaxRetries: -1, ContextTimeoutEnabled: true})
+	r, err := a.redisClient(ctx, obj.GetNamespace(), spec.Queue, -1)
+	if err != nil {
+		log.Printf("%s collector %s: %v", obj.GetName(), node, err)
+		return
+	}
 	defer r.Close()
 	var last nodeReport
 	var series costSeries

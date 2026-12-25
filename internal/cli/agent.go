@@ -224,12 +224,7 @@ type consumerSpec struct {
 	Forward      struct {
 		Address string `json:"address"` // host:port of the target cluster's agent
 	} `json:"forward"`
-	Queue struct {
-		Address             string `json:"address"`
-		Stream              string `json:"stream"`
-		Group               string `json:"group"`
-		DedicatedDeployment string `json:"dedicatedDeployment"`
-	} `json:"queue"`
+	Queue queueSpec `json:"queue"`
 }
 
 type savedCapacity struct {
@@ -360,7 +355,11 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 		fail(err)
 		return
 	}
-	r := redis.NewClient(&redis.Options{Addr: o.addr, MaxRetries: -1, ContextTimeoutEnabled: true})
+	r, err := a.redisClient(ctx, obj.GetNamespace(), spec.Queue, -1)
+	if err != nil {
+		fail(err)
+		return
+	}
 	defer r.Close()
 	var model *arches.Arches
 	var revision string

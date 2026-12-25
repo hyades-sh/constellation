@@ -75,6 +75,8 @@ spec:
                     stream: {type: string, minLength: 1}
                     group: {type: string, minLength: 1}
                     dedicatedDeployment: {type: string, minLength: 1}
+                    secretRef: {type: string, minLength: 1}
+                    tls: {type: boolean, default: false}
             status:
               type: object
               properties:

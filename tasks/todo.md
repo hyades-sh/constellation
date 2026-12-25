@@ -29,8 +29,9 @@
 
 # Later
 
-- [ ] Redis with a password (and TLS): the agent connects without one, so an application whose Redis asks for a password
-      does not work at all. The Consumer needs a reference to a Secret.
+- [x] Redis with a password (and TLS): added `spec.queue.secretRef` (`password`, optional `username`, optional `ca.crt`)
+      and `spec.queue.tls` to CRD, agent, profiler, and router, plus namespace-scoped `secrets: [get]` RBAC.
+      Verified with unit tests (`TestRedisOptions`) and on `k3s-pc` with `--requirepass` Redis + Secret (25 Dec 2026).
 - [ ] Applications that use Secrets or ConfigMaps can go to other clusters. It was closed until the connections were
       encrypted. They are now.
 - [ ] Several applications at once, and a third cluster.

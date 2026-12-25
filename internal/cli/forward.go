@@ -139,8 +139,13 @@ func (a agent) route(ctx context.Context, obj *unstructured.Unstructured) *route
 	if err != nil {
 		return nil // observe reports it
 	}
+	rc, err := a.redisClient(ctx, obj.GetNamespace(), spec.Queue, 0)
+	if err != nil {
+		log.Printf("%s router: %v", spec.app(obj), err)
+		return nil
+	}
 	r := &router{ctx: ctx, app: spec.app(obj), maxWait: slo / 2, stream: spec.Queue.Stream, group: spec.Queue.Group, peers: a.peers, senders: map[string]*transfer.Sender{},
-		redis: redis.NewClient(&redis.Options{Addr: spec.Queue.Address, ContextTimeoutEnabled: true})}
+		redis: rc}
 	go func() {
 		transfer.Recover(ctx, r.redis, r.stream, r.group)
 		r.mu.Lock()
