@@ -39,6 +39,10 @@ Jetsons, helped. About 2 million messages in three minutes. "Late" means later t
 Starting the application in the other cluster takes time, and messages are late until it runs. The optional forecast
 starts it earlier. Help also costs workers: in the second run 1344 worker-seconds instead of 388.
 
+GPU workers were also tested on real Jetson clusters (Xavier and Orin): the agent learned per-GPU-model throughput from
+completion intervals, forecast a 3-GPU heterogeneous placement within 4% of actual throughput, and overflowed GPU work
+from a single-GPU home Jetson to a four-Jetson lab cluster over Headscale (auto-installing and scaling to all four GPUs).
+
 ### When it helps
 
 - Good fit: the load goes up and down, one cluster is sometimes full, and another one has free space.
@@ -48,8 +52,9 @@ starts it earlier. Help also costs workers: in the second run 1344 worker-second
 ## How it works
 
 1. **Measure.** The agent in each cluster watches the queue and the workers during normal work. When the workers are
-   busy, it counts how many messages they finish per second. So it learns, for example, that two workers in `cluster-1` do
-   1000 messages per second. That is the capacity. Each cluster and each application has its own, because machines differ.
+   busy, it measures the intervals between completions to learn their sustained rate (which works for both fast CPU
+   messages and slower GPU jobs). For workers requesting `nvidia.com/gpu`, it also learns throughput per GPU model. Each
+   cluster and each application has its own capacity, because machines differ.
 2. **Choose the number of workers.** This is what ARCHES does. Every five seconds it looks at how much arrives, how much
    waits and what the workers can do, and picks a number of workers. It uses two models that are already trained and come
    with the agent. The measured capacity is the safety net, so that it does not pick too few. If the agent already knows
@@ -71,7 +76,7 @@ nothing leaves. Only what is too much goes to other clusters.
 **2. Which cluster helps?** The hub leaves out every cluster that
 
 - is not connected,
-- has no free CPU or memory for another worker, or
+- has no free CPU, memory or GPU for another worker, or
 - is too far away or too slow, so that a message would take longer than its time limit (`slo`).
 
 From the others it takes the one that needs the fewest additional resources for this work. If one is not enough, the next

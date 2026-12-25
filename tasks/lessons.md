@@ -16,3 +16,17 @@ workers than needed. Report the number and go on.
 ## Ask the owner what he knows (24 Dec 2026)
 Where machines stand and how they are reached is one question to the owner, not a test script. agx15 is in the
 lab, reached by VPN plus SSH tunnel. k3s-pc is at his home. Neither is public. Only his Mac reaches both.
+
+## Do not narrow the product to one use (25 Dec 2026)
+Constellation moves any queue work. GPU, images or video are examples, not the target. CPU with short messages was tried and
+works: do not present it as unfinished. Say which users a proposed change is for.
+
+## Real Jetson GPU details (25 Dec 2026)
+- Inside unprivileged containers, `/proc/device-tree/model` is masked. Read GPU chip identity from
+  `/sys/devices/gpu.0/uevent` (JetPack 5) or `/sys/devices/platform/gpu.0/uevent` (JetPack 6, `OF_NAME` / `OF_COMPATIBLE_0`).
+- Do not include `devfreq/*/max_freq` in the GPU model key: thermal throttling shifts it dynamically (e.g. 1377 -> 1339 MHz)
+  and splits one GPU model into multiple keys.
+- Deployments often set `nvidia.com/gpu` only in `resources.limits` (not `requests`); always check `limits` as fallback.
+- On JetPack 5 Tegra nodes, `nvidia-device-plugin` requires `DEVICE_DISCOVERY_STRATEGY=tegra` (and tolerating `hyades/edge=true:NoSchedule` on `k3s-pc/ubuntu`).
+- Cluster notes: `agx12` is JetPack 6 (L4T R36); `agx2`, `agx13`, `agx15` and `k3s-pc/ubuntu` are JetPack 5 (L4T R35).
+  Headscale runs at `https://lupiso.com` (check `/key?v=130`).

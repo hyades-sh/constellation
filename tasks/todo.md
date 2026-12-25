@@ -1,8 +1,8 @@
 # Now
 
-- [ ] Try `constellation clusters` and `constellation apps` on real clusters.
-      The old test scripts and the test application were removed with examples/ (owner, 24 Dec 2026). They are in git:
-      `git checkout 65af22b -- examples`.
+- [x] Try `constellation clusters` and `constellation apps` on real clusters (verified 25 Dec 2026 on `k3s-pc` + `agx15`
+      over Headscale `lupiso.com`, 71 ms RTT, including live multi-cluster GPU overflow: `k3s-pc` `ubuntu` Jetson 1 GPU
+      at 2/s -> `agx15` auto-installed and auto-scaled to all 4 Jetson GPUs doing 7/s of 8/s capacity).
 - [x] Test whether capacity calculation works on GPU on real clusters (verified on `agx15` with Xavier `gv11b` + Orin `ga10b`).
       - [x] Detected GPU model per node (`internal/kube/worker_fit.go` `nvidia.com/gpu.product` label + `limits.nvidia.com/gpu`
             support; `internal/cli/agent_profile.go` Jetson `/sys/devices/gpu.0/uevent` on JetPack 5 and
