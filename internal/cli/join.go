@@ -10,7 +10,7 @@ import (
 
 func newJoinCommand(opts *options) *cobra.Command {
 	s := &setup{options: opts}
-	var file string
+	var file, storageClass, storageSize string
 	var installApps, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "join",
@@ -40,6 +40,18 @@ func newJoinCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			sc := storageClass
+			if sc == "" {
+				sc, err = in.DefaultStorageClass(ctx)
+				if err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "warning: cannot check StorageClasses (%v); constellation-redis uses emptyDir\n", err)
+				}
+			}
+			if sc != "" {
+				objects = useRedisPVC(objects, sc, storageSize)
+			} else {
+				fmt.Fprintln(cmd.OutOrStdout(), "note: no default StorageClass, constellation-redis uses emptyDir")
+			}
 			if err := in.Apply(ctx, object("Namespace", s.namespace)); err != nil {
 				return err
 			}
@@ -66,6 +78,8 @@ func newJoinCommand(opts *options) *cobra.Command {
 	s.flags(cmd, true)
 	cmd.Flags().StringVar(&file, "token-file", "", "file written by constellation token (required)")
 	cmd.Flags().BoolVar(&installApps, "install-apps", false, "let the agent start applications of the other clusters here")
+	cmd.Flags().StringVar(&storageClass, "storage-class", "", "StorageClass for constellation-redis PVC (default: cluster default, or emptyDir if none)")
+	cmd.Flags().StringVar(&storageSize, "storage-size", "1Gi", "size of the constellation-redis PersistentVolumeClaim")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be done")
 	_ = cmd.MarkFlagRequired("token-file")
 	return cmd
@@ -101,4 +115,35 @@ func (s *setup) nodeBinding() *unstructured.Unstructured {
 	o.Object["roleRef"] = map[string]any{"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "constellation-agent-nodes"}
 	o.Object["subjects"] = []any{map[string]any{"kind": "ServiceAccount", "name": agentName, "namespace": s.namespace}}
 	return o
+}
+
+const redisPVCName = "constellation-redis-data"
+
+// useRedisPVC attaches a PersistentVolumeClaim to constellation-redis so queued
+// work from other clusters survives pod restarts.
+func useRedisPVC(objects []*unstructured.Unstructured, storageClass, size string) []*unstructured.Unstructured {
+	if size == "" {
+		size = "1Gi"
+	}
+	pvcSpec := map[string]any{
+		"accessModes": []any{"ReadWriteOnce"},
+		"resources": map[string]any{
+			"requests": map[string]any{"storage": size},
+		},
+	}
+	if storageClass != "" {
+		pvcSpec["storageClassName"] = storageClass
+	}
+	pvc := object("PersistentVolumeClaim", redisPVCName)
+	pvc.Object["spec"] = pvcSpec
+
+	if d := find(objects, "Deployment", "constellation-redis"); d != nil {
+		_ = unstructured.SetNestedSlice(d.Object, []any{
+			map[string]any{
+				"name":                  "data",
+				"persistentVolumeClaim": map[string]any{"claimName": redisPVCName},
+			},
+		}, "spec", "template", "spec", "volumes")
+	}
+	return append([]*unstructured.Unstructured{pvc}, objects...)
 }

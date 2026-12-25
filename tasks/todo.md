@@ -34,7 +34,9 @@
 - [ ] Applications that use Secrets or ConfigMaps can go to other clusters. It was closed until the connections were
       encrypted. They are now.
 - [ ] Several applications at once, and a third cluster.
-- [ ] A volume for constellation-redis that outlives its pod.
+- [x] A volume for constellation-redis that outlives its pod (`constellation join` auto-detects default StorageClass or
+      uses `--storage-class` / `--storage-size`, falls back to `emptyDir` when none exists; `leave` deletes the PVC.
+      Verified on `k3s-pc` `local-path` 25 Dec 2026: stream entry survived `constellation-redis` pod deletion).
 - [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
 - [ ] Kafka.
 - [ ] GPU workers, in this order (discussed with the owner, 24 Dec 2026, not started):

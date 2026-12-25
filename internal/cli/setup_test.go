@@ -205,3 +205,28 @@ func TestNetworkIP(t *testing.T) {
 		}
 	}
 }
+
+func TestUseRedisPVC(t *testing.T) {
+	ca := testCA(t)
+	s := &setup{options: &options{}, namespace: "ns", image: "constellation-agent:v1"}
+	c := connection{Headscale: "https://hs", Key: "k", CA: ca.Cert, Own: ca, host: "h"}
+	objs, err := s.agentObjects(joinToken{"edge", "100.64.0.1:7444", c}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objs = useRedisPVC(objs, "local-path", "2Gi")
+	var pvc corev1.PersistentVolumeClaim
+	strict(t, objs[0], &pvc)
+	if pvc.Name != redisPVCName || pvc.Spec.StorageClassName == nil || *pvc.Spec.StorageClassName != "local-path" {
+		t.Fatalf("unexpected PVC: %+v", pvc)
+	}
+	if got := pvc.Spec.Resources.Requests.Storage().String(); got != "2Gi" {
+		t.Fatalf("storage = %s, want 2Gi", got)
+	}
+	var redisDeploy appsv1.Deployment
+	strict(t, find(objs, "Deployment", "constellation-redis"), &redisDeploy)
+	vols := redisDeploy.Spec.Template.Spec.Volumes
+	if len(vols) != 1 || vols[0].PersistentVolumeClaim == nil || vols[0].PersistentVolumeClaim.ClaimName != redisPVCName || vols[0].EmptyDir != nil {
+		t.Fatalf("unexpected redis volumes: %+v", vols)
+	}
+}

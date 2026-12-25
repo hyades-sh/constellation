@@ -105,6 +105,9 @@ func (s *setup) remove(ctx context.Context, in *kube.Installer, hub bool) error 
 	if err := remove(agentName, "agent.yaml", "receiver.yaml", "auto-role.yaml", "install-role.yaml", "network-role.yaml"); err != nil {
 		return err
 	}
+	if err := in.Delete(ctx, object("PersistentVolumeClaim", redisPVCName)); err != nil {
+		return err
+	}
 	if err := in.Delete(ctx, s.nodeBinding()); err != nil {
 		return err
 	}

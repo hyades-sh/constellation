@@ -96,6 +96,21 @@ func (in *Installer) Delete(ctx context.Context, objects ...*unstructured.Unstru
 	return nil
 }
 
+// DefaultStorageClass returns the name of the cluster's default StorageClass, or "" if none is marked default.
+func (c *Client) DefaultStorageClass(ctx context.Context) (string, error) {
+	list, err := c.cs.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return "", err
+	}
+	for _, sc := range list.Items {
+		if sc.Annotations["storageclass.kubernetes.io/is-default-class"] == "true" ||
+			sc.Annotations["storageclass.beta.kubernetes.io/is-default-class"] == "true" {
+			return sc.Name, nil
+		}
+	}
+	return "", nil
+}
+
 // Secret returns the data of a Secret, nil if it does not exist.
 func (c *Client) Secret(ctx context.Context, ns, name string) (map[string][]byte, error) {
 	s, err := c.cs.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
