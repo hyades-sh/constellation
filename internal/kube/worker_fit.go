@@ -12,9 +12,10 @@ import (
 
 // HostFit says whether more pods of a Deployment could be scheduled on a node now.
 type HostFit struct {
-	Node   string
-	Reason string // why not even one; "" means at least one fits
-	Room   int    // how many fit
+	Node       string
+	Reason     string // why not even one; "" means at least one fits
+	Room       int    // how many fit
+	GPUProduct string // nvidia.com/gpu.product node label, if present
 }
 
 // WorkerFit covers every node. Unverified lists scheduling rules of the pod that were not
@@ -23,7 +24,8 @@ type WorkerFit struct {
 	Hosts      []HostFit // sorted by node name
 	Unverified []string
 	// Share is how much of the whole cluster one worker requests: CPU or memory, whichever is more.
-	Share float64
+	Share    float64
+	NeedsGPU bool
 }
 
 // WorkerFit reads the Deployment's pod template and the cluster's nodes and pods. It needs
@@ -46,7 +48,7 @@ func workerFit(spec *corev1.PodSpec, nodes []corev1.Node, pods []corev1.Pod) Wor
 	for i := range nodes {
 		byName[nodes[i].Name] = &nodes[i]
 	}
-	out := WorkerFit{Unverified: unverified(spec)}
+	out := WorkerFit{Unverified: unverified(spec), NeedsGPU: need.GPU > 0}
 	measured, _ := usage(nodes, pods)
 	var total measure.Resources
 	for _, m := range measured {
@@ -73,7 +75,7 @@ func workerFit(spec *corev1.PodSpec, nodes []corev1.Node, pods []corev1.Pod) Wor
 		case need.GPU > free.GPU:
 			reason = fmt.Sprintf("GPU: needs %d, %d free", need.GPU, free.GPU)
 		}
-		h := HostFit{Node: m.Name, Reason: reason}
+		h := HostFit{Node: m.Name, Reason: reason, GPUProduct: n.Labels["nvidia.com/gpu.product"]}
 		if reason == "" {
 			h.Room = int(m.Room(need))
 		}

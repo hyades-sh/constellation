@@ -75,6 +75,21 @@ func planNextWorker(nodes []string, s reading, h *profileHistory, reports map[st
 		if rate, ok := h.Measured[strings.Join(slices.Sorted(slices.Values(hosts)), ",")]; ok {
 			return capacity.Forecast{Rate: rate, Source: "measured on these nodes"}, nil
 		}
+		if fit.NeedsGPU {
+			models := make([]string, len(hosts))
+			for i, host := range hosts {
+				m := nodeGPUModel(host, fit, reports)
+				if m == "" {
+					return capacity.Forecast{}, fmt.Errorf("unknown GPU model on %s", host)
+				}
+				models[i] = m
+			}
+			rate, err := (capacity.GPUFleet{Rates: h.GPURates}).Forecast(models)
+			if err != nil {
+				return capacity.Forecast{}, err
+			}
+			return capacity.Forecast{Rate: rate, Source: "GPU model rates"}, nil
+		}
 		for _, host := range hosts {
 			if _, ok := reports[host]; !ok {
 				return capacity.Forecast{}, fmt.Errorf("no recent profiler report from %s", host)
@@ -271,4 +286,16 @@ func smallest(nodes []string, forecast func([]string) (capacity.Forecast, error)
 		}
 	}
 	return best, rate
+}
+
+func nodeGPUModel(node string, fit kube.WorkerFit, reports map[string]nodeReport) string {
+	for _, h := range fit.Hosts {
+		if h.Node == node && h.GPUProduct != "" {
+			return h.GPUProduct
+		}
+	}
+	if r, ok := reports[node]; ok && r.GPUModel != "" {
+		return r.GPUModel
+	}
+	return ""
 }

@@ -3,6 +3,29 @@
 - [ ] Try `constellation clusters` and `constellation apps` on real clusters.
       The old test scripts and the test application were removed with examples/ (owner, 24 Dec 2026). They are in git:
       `git checkout 65af22b -- examples`.
+- [x] Test whether capacity calculation works on GPU on real clusters (verified on `agx15` with Xavier `gv11b` + Orin `ga10b`).
+      - [x] Detected GPU model per node (`internal/kube/worker_fit.go` `nvidia.com/gpu.product` label + `limits.nvidia.com/gpu`
+            support; `internal/cli/agent_profile.go` Jetson `/sys/devices/gpu.0/uevent` on JetPack 5 and
+            `/sys/devices/platform/gpu.0/uevent` on JetPack 6).
+      - [x] Added per-GPU-model learner and forecaster (`internal/capacity/gpu.go` `GPUFleet`).
+      - [x] Wired GPU forecasts into `internal/cli/agent.go` and `internal/cli/next_worker.go` (persisted in
+            `profileHistory.gpuRates` / `gpuDirect`, no `dedicatedDeployment` required).
+      - [x] Added unit tests (`TestGPUFleetLearnAndForecast`, `TestPlanNextWorkerGPU`, `TestGPUModelFrom`) and verified
+            with `go vet ./...` and `go test ./...`.
+      - [x] Real cluster run on `agx15` (25 Dec 2026, PyTorch FP16 CUDA matmul worker, 1 -> 2 -> 3 GPUs):
+            1 GPU (`agx2` `gv11b`): measured 0.588 msg/s (actual 0.600);
+            2 GPUs (`agx2` + `agx13` `ga10b`): measured 2.222 msg/s -> inferred `ga10b` = 1.633 msg/s -> forecast 3 GPUs (`+agx15`) = 3.855 msg/s;
+            3 GPUs (`agx2` + `agx13` + `agx15`): actual 3.710–3.801 msg/s (~1.4–3.9% forecast error).
+- [x] Rate measurement: compute capacity from the intervals between job completions instead of a fixed 5 s window. Keep the
+      5 s value as well, since it is an input to the ARCHES model.
+      - [x] Added pure completion-interval rate estimator (`internal/capacity/rate.go`): tracks `(dt, dAck)` between
+            consecutive busy completion ticks (including 0-ACK ticks in `dt`), computes rate `sum(dAck)/sum(dt)` and
+            relative standard error from interval variation, accepts the rate once relative error is below `margin` (10%,
+            at least 3 intervals), and detects a real slowdown only when the drop exceeds the error.
+      - [x] Added unit tests (`internal/capacity/rate_test.go`) and ARCHES online test (`TestOnlineIntervalCapacity`).
+      - [x] Wired into `internal/cli/agent.go` (`rateTracker` on every 1 s busy tick) and `internal/arches/online.go`
+            (`Metrics.CapacityMsgS`), keeping the 5 s `CompletedMsgS` unchanged as the ARCHES model input.
+      - [x] Verified with `go vet ./...` and `go test ./...` (all packages pass).
 
 # Later
 
@@ -14,7 +37,18 @@
 - [ ] A volume for constellation-redis that outlives its pod.
 - [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
 - [ ] Kafka.
-- [ ] Capacity of GPU workers in the agent. Today internal/capacity/gpu.go is separate and not used for decisions.
+- [ ] GPU workers, in this order (discussed with the owner, 24 Dec 2026, not started):
+      1. Measure slow work correctly. Today the agent counts in fixed windows of 5 s and skips windows in which nothing was
+         completed. A job of 10 s would look twice as fast as it is, and with about 8 jobs per window one job more or less
+         is 12%, close to the 20% drop that counts as "slower". Found by reading the code, not tried.
+         No new fixed numbers: take the time between completions, estimate the error of the rate from how much these times
+         vary, and accept the rate when the error is below the margin of 10% that already exists. Until then the capacity is
+         unknown. A drop counts only if it is larger than the error.
+      2. Learn the speed once for each GPU model and application, and use it on every node and in every cluster with that
+         model. Check first whether the Jetsons have a label for it, and read their power mode. The agent only sees the total
+         of all workers: the speed of one comes from adding workers one at a time.
+         internal/capacity/gpu.go can use these speeds, today nothing calls it.
+      3. Move GPU work between two clusters. Never tried. With exclusiveJetsonGPU the copy is refused today.
 - [ ] Capacity forecasts for placements that were never seen, and for other kinds of applications than the test one.
 - [ ] Not now (owner, 24 Dec 2026): Redis waits for the disk after every write (appendfsync always). When the SSD of agx13
       stalls, 2240 msg/s fall to 600. Without waiting it does 6050. Proposal: everysec, and the receiver confirms the disk

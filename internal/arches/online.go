@@ -105,7 +105,22 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 			clear(a.capacity.Table[j])
 		}
 	}
-	if m.Saturated && i >= 0 && n >= b.MinPods && n <= b.MaxPods && n == m.DesiredPods && rate > 0 && !math.IsInf(rate, 0) {
+	if m.CapacityMsgS != nil {
+		if i >= 0 && n >= b.MinPods && n <= b.MaxPods && n == m.DesiredPods {
+			if m.Saturated && m.Redis != nil {
+				o.active[i] = o.demand[i].Observe(n, *m.Redis)
+			}
+			if capRate := *m.CapacityMsgS; capRate > 0 && !math.IsInf(capRate, 0) {
+				previous := a.capacity.Table[i][n]
+				if previous > 0 && capRate < previous*(1-a.opts.Margin) {
+					clear(o.samples[i])
+					clear(a.capacity.Table[i])
+					o.demand[i] = capacity.Demand{}
+				}
+				a.capacity.Table[i][n] = capRate
+			}
+		}
+	} else if m.Saturated && i >= 0 && n >= b.MinPods && n <= b.MaxPods && n == m.DesiredPods && rate > 0 && !math.IsInf(rate, 0) {
 		// A sharp drop in a busy interval makes the old estimate unsafe.
 		// Discard pre-drop samples so a single rebound cannot undo the drop.
 		const dropFraction = 0.20

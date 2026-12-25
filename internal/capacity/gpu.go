@@ -71,3 +71,93 @@ func ForecastGPU(devices []GPUProfile, jobs int) (GPUForecast, error) {
 	f.Rate = float64(jobs) / f.Seconds
 	return f, nil
 }
+
+// GPUFleet learns single-worker throughput (msg/s) per GPU model (one worker
+// per GPU) and forecasts sustained throughput for candidate GPU placements.
+type GPUFleet struct {
+	Rates  map[string]float64 `json:"rates,omitempty"`
+	Direct map[string]bool    `json:"direct,omitempty"`
+}
+
+// Observe records a confirmed saturated aggregate throughput for workers
+// running on the given GPU models (one entry per worker). It updates a model's
+// single-worker rate whenever all workers share one model, or when all models
+// except one are already directly measured.
+func (f *GPUFleet) Observe(models []string, totalRate float64) bool {
+	if len(models) == 0 || !positive(totalRate) {
+		return false
+	}
+	counts := map[string]int{}
+	for _, m := range models {
+		if m == "" {
+			return false
+		}
+		counts[m]++
+	}
+	if len(counts) == 1 {
+		for m, c := range counts {
+			if f.Rates == nil {
+				f.Rates = map[string]float64{}
+			}
+			if f.Direct == nil {
+				f.Direct = map[string]bool{}
+			}
+			f.Rates[m] = totalRate / float64(c)
+			f.Direct[m] = true
+			return true
+		}
+	}
+	var target string
+	var knownRate float64
+	for m, c := range counts {
+		if r, ok := f.Rates[m]; ok && positive(r) && (len(f.Direct) == 0 || f.Direct[m]) {
+			knownRate += float64(c) * r
+			continue
+		}
+		if target != "" {
+			return false
+		}
+		target = m
+	}
+	if target == "" {
+		return false
+	}
+	rem := totalRate - knownRate
+	if !positive(rem) {
+		return false
+	}
+	if f.Rates == nil {
+		f.Rates = map[string]float64{}
+	}
+	f.Rates[target] = rem / float64(counts[target])
+	return true
+}
+
+// Forecast returns the expected sustained throughput (msg/s) for a placement
+// described by the GPU model of each worker (one worker per GPU).
+func (f GPUFleet) Forecast(models []string) (float64, error) {
+	if len(models) == 0 {
+		return 0, fmt.Errorf("empty GPU placement")
+	}
+	profiles := make([]GPUProfile, len(models))
+	for i, m := range models {
+		if m == "" {
+			return 0, fmt.Errorf("unknown GPU model on worker %d", i)
+		}
+		r, ok := f.Rates[m]
+		if !ok || !positive(r) {
+			return 0, fmt.Errorf("unmeasured GPU model %q", m)
+		}
+		cycle := 1 / r
+		profiles[i] = GPUProfile{
+			Device:         fmt.Sprintf("%s#%d", m, i),
+			ServiceSeconds: cycle,
+			CycleSeconds:   cycle,
+		}
+	}
+	res, err := ForecastGPU(profiles, len(profiles))
+	if err != nil {
+		return 0, err
+	}
+	return res.Sustained, nil
+}

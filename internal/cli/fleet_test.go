@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"github.com/kemalcanbora/constellation/internal/arches"
 	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/kemalcanbora/constellation/internal/kube"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"math"
 	"strings"
@@ -103,18 +103,26 @@ func TestMultiPodStartup(t *testing.T) {
 }
 
 func TestFiftyPodCapacity(t *testing.T) {
-	var w largeCapacity
-	s := reading{batch: 5}
-	s.Ready = 50
-	s.Identity = "fifty"
-	for i, rate := range []float64{1000, 1200, 1100} {
-		v, ok := w.observe(s, arches.Metrics{ReadyPods: 50, Saturated: true, CompletedMsgS: rate})
-		if ok != (i == 2) || ok && v != 1100 {
-			t.Fatal(v, ok)
+	tr := newRateTracker(0.1)
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	s := reading{Placement: kube.Placement{Ready: 50, Stable: true, Identity: "fifty"}, batch: 5, lag: 5000}
+	var acked int64
+	// Tick 0: prev, Tick 1: busy start, Tick 2: anchor, Ticks 3..5: 3 intervals (~1100 msg/s).
+	deltas := []int64{0, 1100, 1100, 1000, 1200, 1100}
+	for i, d := range deltas {
+		acked += d
+		s.at = now.Add(time.Duration(i) * time.Second)
+		s.acked = acked
+		tr.observe(s)
+		v, ok := tr.rate()
+		if ok != (i == len(deltas)-1) || ok && math.Abs(v-1100) > 1e-6 {
+			t.Fatalf("tick %d: got %v %v", i, v, ok)
 		}
 	}
 	s.Identity = "other"
-	if _, ok := w.observe(s, arches.Metrics{}); ok {
+	s.at = now.Add(time.Duration(len(deltas)) * time.Second)
+	tr.observe(s)
+	if _, ok := tr.rate(); ok {
 		t.Fatal("stale capacity")
 	}
 	nodes := make([]string, 50)

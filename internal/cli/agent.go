@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -366,10 +365,9 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 	var model *arches.Arches
 	var revision string
 	var samples []reading
-	var wide largeCapacity
-	// The policy table is keyed by batch and count only. The reference for the next worker must
-	// come from exactly the current pods and nodes, so it is learned separately.
-	var here largeCapacity
+	// Capacity is learned from completion intervals on every 1 s tick,
+	// keyed by the exact current pods, nodes, Redis and batch.
+	tracker := newRateTracker(0.1)
 	var fit kube.WorkerFit
 	var fitErr error
 	var fitAt time.Time
@@ -406,6 +404,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 		settled = err == nil && s.Stable
 		if err != nil {
 			samples = nil
+			tracker.pause()
 			if autoErr != nil {
 				err = autoErr
 			}
@@ -427,7 +426,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			}
 		}
 		if !s.Stable {
-			wide = largeCapacity{}
+			tracker.pause()
 			samples = nil
 			status := map[string]any{"phase": "Waiting", "readyReplicas": s.Ready, "nextWorker": skipNextWorker("scaling or rollout in progress")}
 			if auto != nil {
@@ -441,6 +440,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			publish(status)
 			continue
 		}
+		tracker.observe(s)
 		samples = append(samples, s)
 		if len(samples) < 6 {
 			continue
@@ -453,6 +453,8 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			publish(map[string]any{"phase": "Waiting", "message": "unstable measurement window"})
 			continue
 		}
+		estRate, estOK := tracker.rate()
+		m.CapacityMsgS = &estRate
 		status := map[string]any{"phase": "Learning", "readyReplicas": s.Ready, "batchSize": s.batch, "incomingMsgPerSec": m.IncomingMsgS, "completedMsgPerSec": m.CompletedMsgS, "saturated": m.Saturated, "backlog": s.backlog}
 		if o.forwards && (a.hub != nil || spec.Forward.Address != "") {
 			status["forwardedMsgPerSec"] = forwarded
@@ -464,7 +466,6 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 		}
 		archesReplicas := 0 // 0: outside the policy range
 		if s.Ready <= a.bundle.MaxPods && spec.MinReplicas <= a.bundle.MaxPods {
-			wide = largeCapacity{}
 			d, err := model.Decide(m)
 			if err != nil {
 				fail(err)
@@ -478,17 +479,17 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			saved = &savedCapacity{revision, model.Checkpoint()}
 		} else {
 			status["message"] = "Profiling beyond the policy range. No replica recommendation."
-			if rate, known := wide.observe(s, m); known {
-				status["capacityMsgPerSec"] = rate
+			if estOK {
+				status["capacityMsgPerSec"] = estRate
 				status["phase"] = "Observing"
 			}
 		}
 		status["placement"] = s.Nodes
-		measured, _ := here.observe(s, m)
+		measured := estRate
 		behind := m.Saturated && model.Waiting(m)
-		if behind {
-			// These workers are behind right now. What they complete is their capacity, whatever
-			// was measured before: a throttled node must not pass for a sufficient one.
+		if behind && !estOK {
+			// Workers are behind before enough completion intervals exist: fall back
+			// to the current 5 s rate so a throttled node is not treated as unknown.
 			measured = m.CompletedMsgS
 		}
 		required := model.RequiredRate(m)
@@ -502,22 +503,24 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			status["profileState"] = "WaitingForSamples"
 			next = skipNextWorker("Consumer changed or could not be read")
 		}
+		if next.State == "" {
+			lookForRoom(s)
+		}
+		isGPU := spec.ExclusiveGPU || (fitErr == nil && fit.NeedsGPU)
 		switch {
 		case next.State != "":
-		case spec.ExclusiveGPU:
-			next = skipNextWorker("GPU placement forecasts are not supported yet")
-		case s.redisID == "":
+		case fitErr != nil:
+			next = skipNextWorker("cannot check where a pod fits: %v", fitErr)
+		case !isGPU && s.redisID == "":
 			next = skipNextWorker("needs queue.dedicatedDeployment to know the Redis CPU budget")
-		case behind && m.CompletedMsgS <= 0:
+		case behind && measured <= 0:
 			next = skipNextWorker("messages wait but none complete")
 		case s.Ready > a.bundle.MaxPods:
 			next = skipNextWorker("beyond the policy range of %d replicas", a.bundle.MaxPods)
 		default:
-			lookForRoom(s)
-			if fitErr != nil {
-				next = skipNextWorker("cannot check where a pod fits: %v", fitErr)
-				break
-			}
+			reports := reportsFor(latest, s, time.Now())
+			workerFit := fit
+			workerFit.NeedsGPU = isGPU
 			h, _ := status["profileHistory"].(*profileHistory)
 			if h != nil && measured == 0 {
 				measured = h.exceeded(s.Nodes, m.CompletedMsgS)
@@ -528,8 +531,19 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 					status["profileHistory"] = h
 				}
 				h.remember(s.Nodes, measured)
+				if isGPU && estOK {
+					nodes := strings.Split(s.Nodes, ",")
+					models := make([]string, len(nodes))
+					for i, host := range nodes {
+						models[i] = nodeGPUModel(host, workerFit, reports)
+					}
+					fleet := capacity.GPUFleet{Rates: h.GPURates, Direct: h.GPUDirect}
+					if fleet.Observe(models, measured) {
+						h.GPURates, h.GPUDirect = fleet.Rates, fleet.Direct
+					}
+				}
 			}
-			next = planNextWorker(strings.Split(s.Nodes, ","), s, h, reportsFor(latest, s, time.Now()), fit, measured, required,
+			next = planNextWorker(strings.Split(s.Nodes, ","), s, h, reports, workerFit, measured, required,
 				planLimits{min: spec.MinReplicas, max: min(spec.MaxReplicas, a.bundle.MaxPods), settled: peak, waiting: model.Waiting(m)})
 		}
 		status["nextWorker"] = next
@@ -561,6 +575,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 				}
 				if scaled {
 					samples = nil
+					tracker.pause()
 				}
 			}
 		}
@@ -591,31 +606,40 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 	}
 }
 
-// Large deployments are observed independently of the bounded policy table.
-type largeCapacity struct {
+// rateTracker feeds 1 s readings into a completion-interval estimator,
+// resetting whenever placement, Redis identity, or batch size changes.
+type rateTracker struct {
+	est             *capacity.RateEstimator
 	identity, redis string
 	batch           int
-	rates           []float64
-	rate            float64
+	prev            reading
+	hasPrev         bool
 }
 
-func (w *largeCapacity) observe(s reading, m arches.Metrics) (float64, bool) {
-	if s.Identity != w.identity || s.redisID != w.redis || s.batch != w.batch {
-		*w = largeCapacity{identity: s.Identity, redis: s.redisID, batch: s.batch}
+func newRateTracker(margin float64) *rateTracker {
+	return &rateTracker{est: capacity.NewRateEstimator(margin)}
+}
+
+func (t *rateTracker) pause() {
+	t.est.Pause()
+	t.hasPrev = false
+}
+
+func (t *rateTracker) observe(s reading) {
+	if s.Identity != t.identity || s.redisID != t.redis || s.batch != t.batch {
+		t.est.Reset()
+		t.identity, t.redis, t.batch = s.Identity, s.redisID, s.batch
+		t.hasPrev = false
 	}
-	if !m.Saturated || m.CompletedMsgS <= 0 {
-		w.rates = nil
-		if w.rate > 0 {
-			w.rate = max(w.rate, m.CompletedMsgS) // it was measured in a slow moment
-		}
-	} else {
-		w.rates = append(w.rates, m.CompletedMsgS)
-		if len(w.rates) == 3 {
-			values := slices.Clone(w.rates)
-			slices.Sort(values)
-			w.rate = values[1]
-			w.rates = w.rates[1:]
-		}
+	if !t.hasPrev || s.at.Sub(t.prev.at) > 2*time.Second {
+		t.est.Pause()
+		t.prev, t.hasPrev = s, true
+		return
 	}
-	return w.rate, w.rate > 0
+	t.est.Observe(s.at, s.acked, s.busy(t.prev))
+	t.prev = s
+}
+
+func (t *rateTracker) rate() (float64, bool) {
+	return t.est.Rate()
 }

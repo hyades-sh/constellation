@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -47,6 +48,7 @@ type nodeReport struct {
 	Changed   bool                `json:"changed"`
 	Identity  string              `json:"identity"`
 	Message   string              `json:"message"`
+	GPUModel  string              `json:"gpuModel,omitempty"`
 }
 
 // Only stream reads and acknowledgments are attributed to the worker.
@@ -95,6 +97,42 @@ func passiveNode(ctx context.Context, r *redis.Client) (float64, float64, error)
 		mhz /= float64(count)
 	}
 	return mhz, delays[len(delays)/2], nil
+}
+
+// localGPUModel identifies the local Jetson GPU chip (from /sys/devices/gpu.0/uevent
+// on JetPack 5 or /sys/devices/platform/gpu.0/uevent on JetPack 6, readable inside
+// unprivileged containers) without root privileges.
+func localGPUModel() string {
+	for _, base := range []string{"/sys/devices/gpu.0", "/sys/devices/platform/gpu.0"} {
+		if m := gpuModelFrom(base + "/uevent"); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
+func gpuModelFrom(ueventPath string) string {
+	raw, err := os.ReadFile(ueventPath)
+	if err != nil {
+		return ""
+	}
+	var ofName, compat string
+	for _, line := range strings.Split(string(raw), "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || v == "" {
+			continue
+		}
+		switch k {
+		case "OF_NAME":
+			ofName = v
+		case "OF_COMPATIBLE_0":
+			compat = strings.TrimPrefix(v, "nvidia,")
+		}
+	}
+	if ofName != "" && ofName != "gpu" {
+		return ofName
+	}
+	return compat
 }
 
 // Keep the cost history local to one uninterrupted series of comparable jobs.
@@ -147,7 +185,7 @@ func (a agent) collect(ctx context.Context, obj *unstructured.Unstructured, node
 			series = costSeries{}
 		}
 		if err == nil && s.Stable && (local || last.Scope != scopeFor(obj, s) || time.Since(last.At) >= time.Minute) {
-			report := nodeReport{Scope: scopeFor(obj, s)}
+			report := nodeReport{Scope: scopeFor(obj, s), GPUModel: localGPUModel()}
 			report.MHz, report.PingMS, err = passiveNode(ctx, r)
 			if err == nil && local && waitForRound(ctx, s) {
 				// Start after connection setup and the PING sample.
@@ -327,6 +365,9 @@ type profileHistory struct {
 	Layout     string              `json:"selectedLayout"`
 	// Measured holds the rates of placements whose workers were at their limit, by node list.
 	Measured map[string]float64 `json:"measured,omitempty"`
+	// GPURates holds the learned single-worker throughput (msg/s) per GPU model.
+	GPURates  map[string]float64 `json:"gpuRates,omitempty"`
+	GPUDirect map[string]bool    `json:"gpuDirect,omitempty"`
 }
 
 // maxMeasured bounds the size of the Consumer status.

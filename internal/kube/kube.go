@@ -151,16 +151,26 @@ func resources(l corev1.ResourceList) measure.Resources {
 	return r
 }
 
+func containerResources(c corev1.Container) measure.Resources {
+	r := resources(c.Resources.Requests)
+	if r.GPU == 0 {
+		if q, ok := c.Resources.Limits[gpuResource]; ok {
+			r.GPU = q.Value()
+		}
+	}
+	return r
+}
+
 // podRequests is what the scheduler reserves for a pod: the larger of (its containers plus its
 // sidecars) and (each regular init container plus the sidecars started before it), plus the pod
 // overhead. Sidecars are init containers with restartPolicy Always.
 func podRequests(p *corev1.Pod) measure.Resources {
 	var containers, sidecars, initPeak measure.Resources
 	for _, c := range p.Spec.Containers {
-		containers = containers.Add(resources(c.Resources.Requests))
+		containers = containers.Add(containerResources(c))
 	}
 	for _, c := range p.Spec.InitContainers {
-		r := resources(c.Resources.Requests)
+		r := containerResources(c)
 		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
 			sidecars = sidecars.Add(r)
 			continue

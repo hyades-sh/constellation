@@ -255,3 +255,38 @@ func TestWaiting(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlineIntervalCapacity(t *testing.T) {
+	a, err := NewOnline(loadBundle(t), Options{Policy: PolicyFixed, FixedBatch: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown := 0.0
+	m := Metrics{ReadyPods: 1, DesiredPods: 1, BatchSize: 5, Saturated: true, IncomingMsgS: 0.1, CompletedMsgS: 0.2, CapacityMsgS: &unknown}
+	for range 4 {
+		a.onlineFloor(m, 1)
+	}
+	if _, ok := a.EstimatedCapacity(5, 1); ok {
+		t.Fatal("learned from 5 s CompletedMsgS while interval capacity was unknown")
+	}
+
+	confirmed := 0.1
+	m.CapacityMsgS = &confirmed
+	a.onlineFloor(m, 1)
+	if v, ok := a.EstimatedCapacity(5, 1); !ok || v != 0.1 {
+		t.Fatalf("got %v %v, want 0.1", v, ok)
+	}
+
+	// Simulate confirmed second cell, then a slowdown on cell 1 clears cell 2.
+	c2 := 0.2
+	a.onlineFloor(Metrics{ReadyPods: 2, DesiredPods: 2, BatchSize: 5, Saturated: true, CompletedMsgS: 0.2, CapacityMsgS: &c2}, 1)
+	slower := 0.05
+	m.CapacityMsgS = &slower
+	a.onlineFloor(m, 1)
+	if v, ok := a.EstimatedCapacity(5, 1); !ok || v != 0.05 {
+		t.Fatalf("slowdown cell 1: got %v %v, want 0.05", v, ok)
+	}
+	if _, ok := a.EstimatedCapacity(5, 2); ok {
+		t.Fatal("slowdown did not invalidate other pod count cell")
+	}
+}

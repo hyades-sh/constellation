@@ -2,6 +2,8 @@ package cli
 
 import (
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -367,5 +369,63 @@ func TestPlanRemembersMeasuredPlacements(t *testing.T) {
 	h.remember("a,b", 2400)
 	if len(h.Measured) != maxMeasured || h.Measured["a,b"] != 2400 {
 		t.Fatal(len(h.Measured), h.Measured["a,b"])
+	}
+}
+
+func TestPlanNextWorkerGPU(t *testing.T) {
+	h := &profileHistory{
+		GPURates: map[string]float64{
+			"NVIDIA Jetson AGX Xavier@1377MHz": 2.0,
+			"NVIDIA Jetson Nano@921MHz":        0.5,
+			"NVIDIA GeForce RTX 3090":          8.0,
+		},
+	}
+	reports := map[string]nodeReport{
+		"agx1":  {GPUModel: "NVIDIA Jetson AGX Xavier@1377MHz"},
+		"nano1": {GPUModel: "NVIDIA Jetson Nano@921MHz"},
+	}
+	fit := kube.WorkerFit{
+		NeedsGPU: true,
+		Hosts: []kube.HostFit{
+			{Node: "agx1", Reason: "GPU: needs 1, 0 free"},
+			{Node: "nano1", Room: 1},
+			{Node: "pc1", Room: 1, GPUProduct: "NVIDIA GeForce RTX 3090"},
+			{Node: "unknown1", Room: 1},
+		},
+	}
+	n := planNextWorker([]string{"agx1"}, reading{batch: 1}, h, reports, fit, 2.0, 6.0, upTo(4))
+	if n.State != "Evaluated" || n.Best != "pc1" {
+		t.Fatalf("got state=%s best=%s msg=%s", n.State, n.Best, n.Message)
+	}
+	if n.Plan == nil || !n.Plan.Meets || strings.Join(n.Plan.Nodes, ",") != "agx1,pc1" || n.Plan.Forecast != 10.0 {
+		t.Fatalf("unexpected GPU plan: %+v", n.Plan)
+	}
+	// Node without a known GPU model is skipped cleanly.
+	var sawUnknown bool
+	for _, c := range n.Candidates {
+		if c.Node == "unknown1" && strings.Contains(c.Skipped, "unknown GPU model") {
+			sawUnknown = true
+		}
+	}
+	if !sawUnknown {
+		t.Fatalf("expected unknown1 to be skipped, candidates=%+v", n.Candidates)
+	}
+}
+
+func TestGPUModelFrom(t *testing.T) {
+	dir := t.TempDir()
+	ueventFile := filepath.Join(dir, "uevent")
+	if err := os.WriteFile(ueventFile, []byte("DRIVER=gk20a\nOF_NAME=ga10b\nOF_COMPATIBLE_0=nvidia,ga10b\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := gpuModelFrom(ueventFile); got != "ga10b" {
+		t.Fatalf("got %q, want ga10b", got)
+	}
+	// JetPack 6 uses generic OF_NAME=gpu and reports the chip in OF_COMPATIBLE_0.
+	if err := os.WriteFile(ueventFile, []byte("DRIVER=nvgpu\nOF_NAME=gpu\nOF_COMPATIBLE_0=nvidia,ga10b\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if got := gpuModelFrom(ueventFile); got != "ga10b" {
+		t.Fatalf("jetpack 6 fallback: got %q, want ga10b", got)
 	}
 }

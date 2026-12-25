@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/arches"
 	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/kemalcanbora/constellation/internal/kube"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -160,14 +160,21 @@ func TestSlowMomentIsForgotten(t *testing.T) {
 	if h.exceeded("a,b", 120) != 0 || h.exceeded("a,b", 400) != 400 || h.exceeded("a", 400) != 0 {
 		t.Fatal(h.Measured)
 	}
-	var w largeCapacity
-	s := reading{}
-	for range 3 {
-		w.observe(s, arches.Metrics{Saturated: true, CompletedMsgS: 140})
-	}
-	for _, step := range []struct{ rate, want float64 }{{100, 140}, {400, 400}, {300, 400}} {
-		if got, _ := w.observe(s, arches.Metrics{CompletedMsgS: step.rate}); got != step.want {
-			t.Fatal(step, got)
+	tr := newRateTracker(0.1)
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	var acked int64
+	for i := range 6 {
+		if i > 0 {
+			acked += 140
 		}
+		tr.observe(reading{Placement: kube.Placement{Ready: 1, Stable: true}, batch: 5, at: now.Add(time.Duration(i) * time.Second), acked: acked, lag: 500})
+	}
+	if got, ok := tr.rate(); !ok || got != 140 {
+		t.Fatalf("rateTracker got %v %v, want 140", got, ok)
+	}
+	// Idle reading pauses the busy stretch without losing the confirmed rate.
+	tr.observe(reading{Placement: kube.Placement{Ready: 1, Stable: true}, batch: 5, at: now.Add(6 * time.Second), acked: acked + 50, lag: 0})
+	if got, ok := tr.rate(); !ok || got != 140 {
+		t.Fatalf("after idle got %v %v, want 140", got, ok)
 	}
 }

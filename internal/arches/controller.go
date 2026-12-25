@@ -14,7 +14,8 @@ type Metrics struct {
 	// and batch served the entire interval without restarts.
 	Saturated     bool
 	IncomingMsgS  float64  // messages appended to the queue per second
-	CompletedMsgS float64  // messages acknowledged per second
+	CompletedMsgS float64  // messages acknowledged per second (5 s window for ARCHES)
+	CapacityMsgS  *float64 // optional interval-based capacity estimate (0 while unknown); nil falls back to CompletedMsgS
 	Backlog       float64  // messages in the queue not yet acknowledged
 	OldestAgeMS   float64  // age of the oldest waiting message
 	ReadyPods     int      // ready consumer replicas
