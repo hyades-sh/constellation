@@ -1,7 +1,0 @@
-run,broker,sent,publish_span_s,min_per_second,max_per_second,home_completions,helper_completions,missing_ids,duplicate_completions,late_over_2s,late_percent,median_ms,p95_ms,p99_ms,total_s,effective_per_second,home_broker_cpu_s,helper_broker_cpu_s,helper_clock_ahead_ms,clock_sensitivity_ms,remote_near_threshold
-rd1,Redis,14400,59.996,239,241,14400,0,0,0,12970,90.069,10103.32,18628.74,19325.8,79.5,181.13,,,0.0,0,0
-mq1,RabbitMQ,14400,59.996,240,240,14400,0,0,0,13160,91.389,11568.3,20690.57,21365.79,81.533,176.62,,,0.0,0,0
-mq2,RabbitMQ,14400,59.996,240,240,10409,3991,0,0,0,0.0,32.14,139.89,183.77,60.153,239.39,4.733,4.335,2435.29,15.9,0
-rd2,Redis,14400,59.996,240,240,10755,3645,0,0,0,0.0,28.51,117.48,162.13,60.082,239.67,1.393,1.531,2435.29,15.9,0
-rd3,Redis,14400,59.997,240,240,10742,3658,0,0,0,0.0,28.59,117.91,165.9,60.029,239.88,1.414,1.548,2435.29,15.9,0
-mq3,RabbitMQ,14400,59.997,240,240,10399,4001,0,0,0,0.0,32.45,128.09,172.75,60.064,239.74,4.812,4.486,2435.29,15.9,0

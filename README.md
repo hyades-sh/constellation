@@ -43,6 +43,34 @@ GPU workers were also tested on real Jetson clusters (Xavier and Orin): the agen
 completion intervals, forecast a 3-GPU heterogeneous placement within 4% of actual throughput, and overflowed GPU work
 from a single-GPU home Jetson to a four-Jetson lab cluster over Headscale (auto-installing and scaling to all four GPUs).
 
+#### Redis Streams and RabbitMQ (two real clusters, 26 Dec 2026)
+
+Paired workload on `k3s-pc` (amd64 home) and `agx15` (arm64 Jetson helper): 14,400 messages per run at 240 msg/s
+(256-byte payload, 5 ms work per message, 2 s SLO). Every run had **0 missing and 0 duplicate messages**.
+
+| Experiment | Broker | Mode / Link | Home / Helper | Over 2 s | p95 (ms) | Broker CPU home / helper (s) |
+|---|---|---|---:|---:|---:|---:|
+| Home alone (1 worker) | Redis | Observe | 14,400 / 0 | 90.1% | 18,629 | — |
+| Home alone (1 worker) | RabbitMQ | Observe | 14,400 / 0 | 91.4% | 20,691 | — |
+| Fixed 100/s forwarding (2-run mean) | Redis | Observe | 10,749 / 3,652 | 0.0% | 118 | 1.40 / 1.54 |
+| Fixed 100/s forwarding (2-run mean) | RabbitMQ | Observe | 10,404 / 3,996 | 0.0% | 134 | 4.77 / 4.41 |
+| Auto + Hub, open home (`maxReplicas: 4`) | Redis | Auto, local scale `1→2` | 14,400 / 0 | 0.0% | 496 | 1.64 / 0.55 |
+| Auto + Hub, open home (`maxReplicas: 4`) | RabbitMQ | Auto, local scale `1→2` | 14,400 / 0 | 0.0% | 1,189 | 5.19 / 0.59 |
+| Auto + Hub, home capped at 1 (`--round=5s`, warm) | Redis | Headscale + mTLS (70 ms RTT) | 11,182 / 3,218 | 8.6% | 2,146 | — |
+| Auto + Hub, home capped at 1 (`--round=5s`, warm) | RabbitMQ | Headscale + mTLS (70 ms RTT) | 11,264 / 3,136 | 0.0% | 1,556 | — |
+| Auto + Hub, home capped at 1 (`--round=10s`) | Redis | Headscale + mTLS (70 ms RTT) | 11,171 / 3,229 | 24.7% | 2,840 | — |
+| Auto + Hub, home capped at 1 (`--round=10s`, cold) | RabbitMQ | Headscale + mTLS (70 ms RTT) | 11,288 / 3,112 | 53.3% | 4,581 | — |
+
+Key observations:
+
+- **Broker CPU:** Redis used roughly one third as much broker CPU as RabbitMQ under the same workload.
+- **Hub round length & cold starts:** With default `--round=10s`, overflow starts later under a tight 2 s SLO; shortening
+  to `--round=5s` cut late messages sharply (down to 0.0% for warm RabbitMQ over real Headscale + mTLS). Cold RabbitMQ
+  runs react more slowly than Redis because RabbitMQ's management statistics refresh asynchronously every ~5 s.
+- **Graceful scale-down for slow jobs (verified on `k3s-pc`, 20 s jobs, `slo: 5m`, `START_LIMIT=4m`):** With one busy
+  pod and one idle pod, Auto scaled `2→1` mid-job by protecting the busy pod (`pod-deletion-cost: "100"`) and removing
+  only the idle pod; with both pods busy, scale-down was deferred until both jobs finished, resulting in 0 interrupted jobs.
+
 ### When it helps
 
 - Good fit: the load goes up and down, one cluster is sometimes full, and another one has free space.
