@@ -36,6 +36,8 @@ spec:
               type: object
               required: [deployment, queue]
               x-kubernetes-validations:
+                - rule: "self.queue.type != 'rabbitmq' || (self.metrics == 'Stream' && !has(self.remote) && (!has(self.forward) || (has(self.queue.amqpAddress) && !has(self.queue.sourceApp))))"
+                  message: RabbitMQ forwarding requires amqpAddress and a home Consumer without remote installation
                 - rule: "self.minReplicas <= self.maxReplicas"
                   message: minReplicas cannot exceed maxReplicas
                 - rule: "self.metrics == 'TestApp' || has(self.batchSize)"
@@ -68,9 +70,17 @@ spec:
                         stream: {type: string, minLength: 1}
                 queue:
                   type: object
-                  required: [type, address, stream, group]
+                  required: [type, address]
+                  x-kubernetes-validations:
+                    - rule: "self.type == 'redis' ? (has(self.stream) && has(self.group) && !has(self.name) && !has(self.vhost) && !has(self.amqpAddress) && !has(self.sourceApp) && !has(self.dedicatedPod)) : (has(self.name) && has(self.secretRef) && !has(self.stream) && !has(self.group) && !has(self.dedicatedDeployment) && (!has(self.sourceApp) || has(self.amqpAddress)))"
+                      message: Redis requires stream and group, RabbitMQ requires name and secretRef
                   properties:
-                    type: {type: string, enum: [redis]}
+                    type: {type: string, enum: [redis, rabbitmq]}
+                    name: {type: string, minLength: 1}
+                    amqpAddress: {type: string, minLength: 1}
+                    sourceApp: {type: string, pattern: '^[^/]+/[^/]+$'}
+                    dedicatedPod: {type: string, minLength: 1}
+                    vhost: {type: string, minLength: 1}
                     address: {type: string, minLength: 1}
                     stream: {type: string, minLength: 1}
                     group: {type: string, minLength: 1}
@@ -101,6 +111,9 @@ spec:
                 placement: {type: string}
                 capacityMsgPerSec: {type: number}
                 backlog: {type: integer, format: int64}
+                brokerCPU:
+                  type: object
+                  x-kubernetes-preserve-unknown-fields: true
                 profileState: {type: string}
                 profileSource: {type: string}
                 profileMessage: {type: string}

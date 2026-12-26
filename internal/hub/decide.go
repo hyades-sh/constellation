@@ -49,7 +49,11 @@ type site struct {
 	now     float64 // messages/s that the workers can still take now
 }
 
-func (s *site) load() float64 { return (1+Margin)*s.Incoming + float64(s.Backlog)/drainSeconds }
+func (s *site) drain() float64 {
+	return max(drainSeconds, (1-Margin)*s.SloMs/1000)
+}
+
+func (s *site) load() float64 { return (1+Margin)*s.Incoming + float64(s.Backlog)/s.drain() }
 
 // decide keeps the work at home that the home cluster can do, now or with more workers. The rest goes to
 // other clusters: applications with the shortest SLO first, cheapest cluster first. used holds the lanes
@@ -114,7 +118,7 @@ func decide(reports []*pb.Report, used map[lane]bool, expected map[source]float6
 					// for good, unless they get enough work to show more.
 					t.each = max(t.each, (1+Margin)*growth*t.Completed/t.workers)
 				}
-				t.now = max(0, t.each*t.workers-float64(t.Backlog)/drainSeconds) / (1 + Margin)
+				t.now = max(0, t.each*t.workers-float64(t.Backlog)/t.drain()) / (1 + Margin)
 				continue
 			}
 			t.each = cmp.Or(t.each, slowest[app])

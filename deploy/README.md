@@ -20,11 +20,103 @@ kubectl -n "$NS" apply -f deploy/consumer-example.yaml
 kubectl -n "$NS" get consumers.constellation.io -w
 ```
 
-Edit the example to match a Deployment and its fixed batch size. Use a trusted Redis endpoint reachable from the agent. This version supports plaintext Redis without credentials. Stream mode expects a group consuming from the start with explicit ACKs and reliable lag. Avoid NOACK, group resets and trimming unfinished entries. It infers completions from group entries-read minus pending. It cannot measure oldest unfinished age. Only set dedicatedDeployment for a single Redis pod dedicated to this workload.
+Edit the example to match a Deployment and its fixed batch size. Use a trusted Redis endpoint reachable from the agent. Redis supports optional credentials and TLS. Stream mode expects a group consuming from the start with explicit ACKs and reliable lag. Avoid NOACK, group resets and trimming unfinished entries. It infers completions from group entries-read minus pending. It cannot measure oldest unfinished age. Only set dedicatedDeployment for a single Redis pod dedicated to this workload.
 
-The agent lists Consumers every five seconds and samples each workload every second. Three saturated five-second windows yield a median capacity for the observed batch and replica count. Learning can persist indefinitely under light traffic. Suggestions use ARCHES with the fixed policy. No changes are applied to workloads or queues.
+The agent lists Consumers every five seconds and samples each workload every second. Three saturated five-second windows yield a median capacity for the observed batch and replica count. Learning can persist indefinitely under light traffic. Suggestions use ARCHES with the fixed policy. Observe mode leaves replica counts unchanged. Explicitly configured forwarding operates independently of scaling mode.
 
 Status is published on transitions and otherwise once per minute. Kubernetes persists confirmed capacity cells in status.checkpoint. Changes to Consumer generation or Deployment revision invalidate the saved table. Partial samples, Redis cost history and policy history start fresh. Deleting the Consumer removes its checkpoint. Check lastUpdated for stale data if the agent is unavailable.
+
+## RabbitMQ
+
+Use the updated CRD and agent image above. Substitute [the RabbitMQ example](consumer-rabbitmq-example.yaml)
+for the Redis example. Point it at one existing queue served exclusively by the selected Deployment.
+Use explicit acknowledgments after processing and set the worker's actual fixed batch size.
+The agent reads the [management HTTP API](https://www.rabbitmq.com/docs/http-api-reference)
+with queue statistics enabled. Workers keep their existing AMQP connection.
+
+1. Set `queue.address` to the management host and port. The example uses HTTPS on 15671.
+   For an isolated HTTP test endpoint use 15672 and `tls: false`, which sends credentials in clear text.
+2. Create the Secret in the Consumer namespace with keys `username` and `password` for an account
+   allowed to inspect this queue. Include `ca.crt` for a private CA. Set `name` and the unescaped
+   `vhost` (defaults to `/`).
+3. Start in Observe mode. Check incoming, completed and backlog values against the broker under load.
+   For Auto, apply `kubectl -n "$NS" apply -f deploy/auto-role.yaml` and change the Consumer mode to `Auto`.
+
+The agent computes rates from changes in publish and ack counters over five seconds.
+Ready messages indicate waiting work. Backlog also includes unacknowledged deliveries.
+A recorded no-ack delivery makes the queue ineligible while that counter is nonzero.
+Oldest age is unavailable. Management statistics can refresh more slowly than the one-second polling
+interval, causing uneven capacity estimates. Check the [statistics interval](https://www.rabbitmq.com/docs/management)
+and evaluate recommendations under representative load before enabling Auto.
+
+### RabbitMQ transfer
+
+Each agent connects only to its own AMQP broker. Existing agent connections carry the
+messages over a separate gRPC service on port 7443. Use current agents and CRDs on both sides.
+Joined clusters use the existing mTLS connection and enable the receiver on join. For existing
+installations set `RECEIVE_RABBITMQ=true` on the target agent and ensure port 7443 is reachable.
+Manual installations without agent certificates require an isolated trusted network.
+RabbitMQ-only receivers can leave `RECEIVE_REDIS` unset.
+
+1. Provision durable queues and worker Deployments on both clusters. Use a separate queue for each
+   source application on the target. Each side needs its own local Secret with management access
+   plus AMQP access for the same virtual host. The sender needs to read the home queue. The receiver
+   must be able to inspect the target queue and publish through the default exchange.
+   Both connections use `queue.tls` and the same Secret. Point `amqpAddress` at the AMQP listener
+   of the broker monitored by `address`. For TLS the example uses 5671 and 15671.
+2. Adapt [the target Consumer](rabbitmq-target-example.yaml) and apply it first.
+   `queue.sourceApp` is the home Consumer's namespace/name. Exactly one receiver must match.
+   A helper cannot forward incoming work. RabbitMQ has no automatic worker installation.
+3. Apply [the home Consumer](rabbitmq-home-example.yaml). With a hub, setting `amqpAddress`
+   enables hub routing even in Observe mode. Omit it for local observation only.
+   Without a hub, set `spec.forward.address` to the target agent and choose a rate on the home cluster.
+
+```sh
+kubectl -n shop patch consumers.constellation.io orders --type merge -p '{"spec":{"forward":{"address":"TARGET:7443"}}}'
+kubectl -n shop annotate --overwrite consumers.constellation.io orders constellation.io/forward-per-second=10
+kubectl -n shop get consumers.constellation.io orders -o yaml
+# Stop manual transfers
+kubectl -n shop annotate --overwrite consumers.constellation.io orders constellation.io/forward-per-second=0
+```
+
+Compare `status.forwardedMsgPerSec` at home with arrivals on the helper. The sender pulls only
+ready messages. High worker prefetch can leave no messages available to transfer.
+Local completions exclude transfer acknowledgments over each measurement window. Management
+refresh delays can skew individual windows. Check both queue depths and application message IDs
+after draining before increasing the rate.
+
+The receiver publishes with mandatory routing and waits for every publisher confirmation.
+Failure closes the source connection and unacknowledged messages return to the queue subject to
+broker delivery limits, expiry and dead-letter policies. Use persistent messages and idempotent
+workers. Partial delivery or a lost confirmation can duplicate messages. Order can change.
+Body, headers and AMQP properties are copied. The destination uses its own routing key.
+Per-message expiration starts again on republish. Broker-specific user IDs or reply queues may
+not work across clusters. Avoid workloads that rely on these features.
+
+### RabbitMQ CPU profiling
+
+Set `queue.dedicatedPod` to the exact name of a ready, single-container RabbitMQ pod in the
+Consumer namespace, for example a StatefulSet replica named `rabbitmq-0`. Use a broker dedicated
+to this workload. Omit the field for shared or multi-node brokers. The existing profiler DaemonSet
+on that node reads the pod cgroup CPU counter and the queue ACK counter every ten seconds.
+Pod changes, restarts, counter resets and long gaps invalidate the window.
+
+Inspect `status.brokerCPU` for average cores used, CPU limit, ACK count, microseconds per ACK
+and an estimated maximum ACK rate based on the configured CPU limit. The limit is zero when
+unspecified. Idle windows omit per-ACK cost and unlimited pods omit the rate estimate.
+The estimate includes broker overhead and transfer ACKs. It is diagnostic and does not change
+ARCHES decisions. Check `at` and `generation` for freshness. The agent considers reports older
+than 30 seconds stale.
+
+### Local RabbitMQ integration test
+
+With two disposable local brokers using guest credentials and distinct loopback ports,
+run the following command. The test creates temporary queues, verifies recovery after a
+missing destination and checks binary messages and headers through an in-process gRPC link.
+
+```sh
+TEST_RABBIT_HOME=127.0.0.1:5672 TEST_RABBIT_TARGET=127.0.0.1:5673 go test -race -count=1 ./internal/transfer -run Rabbit
+```
 
 ## What happens after applying a Consumer
 

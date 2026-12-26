@@ -1,0 +1,19 @@
+# Home cluster, namespace shop. With a hub, adding amqpAddress enables routing.
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata:
+  name: orders
+  namespace: shop
+spec:
+  deployment: order-consumer
+  mode: Observe
+  batchSize: 5
+  queue:
+    type: rabbitmq
+    address: rabbitmq:15671
+    amqpAddress: rabbitmq:5671
+    tls: true
+    secretRef: rabbit-transfer
+    vhost: "/"
+    name: orders
+    dedicatedPod: rabbitmq-0 # omit for shared brokers

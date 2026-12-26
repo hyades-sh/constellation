@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -32,7 +33,8 @@ const (
 
 // streamSet holds the streams that Consumers of this namespace read, with their consumer groups.
 type streamSet struct {
-	now atomic.Pointer[map[string]string]
+	rabbit transfer.RabbitReceiver
+	now    atomic.Pointer[map[string]string]
 }
 
 func (s *streamSet) update(consumers []unstructured.Unstructured) {
@@ -53,26 +55,38 @@ func (s *streamSet) group(stream string) (string, error) {
 	return (*now)[stream], nil
 }
 
-// receive takes work from agents of other clusters and stores it in this cluster's Redis.
+// receive serves the configured brokers on the same agent connection.
 func (a agent) receive(ctx context.Context, redisAddress string) error {
 	listener, err := net.Listen("tcp", receiveAddress)
 	if err != nil {
 		return err
 	}
-	r := redis.NewClient(&redis.Options{Addr: redisAddress, ContextTimeoutEnabled: true})
+	var r *redis.Client
+	if redisAddress != "" {
+		r = redis.NewClient(&redis.Options{Addr: redisAddress, ContextTimeoutEnabled: true})
+	}
 	server := grpc.NewServer(append(a.peers.wire.server(), grpc.MaxRecvMsgSize(largestBatch), allowPings)...)
-	pb.RegisterTransferServer(server, &transfer.Receiver{Redis: r, Group: a.streams.group})
+	group := a.streams.group
+	if r == nil {
+		group = func(string) (string, error) { return "", nil }
+	}
+	pb.RegisterTransferServer(server, &transfer.Receiver{Redis: r, Group: group})
+	if os.Getenv("RECEIVE_RABBITMQ") == "true" {
+		pb.RegisterRabbitTransferServer(server, &a.streams.rabbit)
+	}
 	go func() {
 		<-ctx.Done()
 		server.GracefulStop()
-		r.Close()
+		if r != nil {
+			r.Close()
+		}
 	}()
 	go func() {
 		if err := server.Serve(listener); err != nil {
 			log.Fatalf("receiver: %v", err)
 		}
 	}()
-	log.Printf("receiving work on %s into %s", receiveAddress, redisAddress)
+	log.Printf("receiving work on %s (Redis=%t RabbitMQ=%t)", receiveAddress, r != nil, os.Getenv("RECEIVE_RABBITMQ") == "true")
 	return nil
 }
 
@@ -115,8 +129,15 @@ func (p *peers) client(address string) (pb.TransferClient, error) {
 	return p.clients[address], nil
 }
 
+type rateSender interface {
+	SetRate(float64)
+	Run(context.Context) error
+}
+
 // router sends work of one application to other clusters, with one sender for each.
 type router struct {
+	rabbit             *transfer.RabbitQueue
+	forwarded          atomic.Int64
 	ctx                context.Context
 	redis              *redis.Client
 	stream, group, app string
@@ -125,7 +146,7 @@ type router struct {
 
 	mu      sync.Mutex
 	ready   bool
-	senders map[string]*transfer.Sender // by address
+	senders map[string]rateSender // by address
 }
 
 // route starts the router of a Consumer; nil if nothing may leave. It first returns what an earlier agent
@@ -139,13 +160,30 @@ func (a agent) route(ctx context.Context, obj *unstructured.Unstructured) *route
 	if err != nil {
 		return nil // observe reports it
 	}
-	rc, err := a.redisClient(ctx, obj.GetNamespace(), spec.Queue, 0)
+	r := &router{ctx: ctx, app: spec.app(obj), maxWait: slo / 2, stream: spec.Queue.Stream, group: spec.Queue.Group, peers: a.peers, senders: map[string]rateSender{}}
+	if !spec.Queue.redis() {
+		o, err := spec.observer(obj.GetNamespace())
+		if err != nil || !o.forwards {
+			return nil
+		}
+		b, err := a.openBroker(ctx, o, spec.Queue)
+		if err != nil {
+			log.Printf("%s router: %v", r.app, err)
+			return nil
+		}
+		defer b.Close()
+		r.rabbit = &b.(*rabbitBroker).queue
+		r.ready = true
+		if a.hub != nil {
+			a.hub.route(obj.GetName(), r)
+		}
+		return r
+	}
+	r.redis, err = a.redisClient(ctx, obj.GetNamespace(), spec.Queue, 0)
 	if err != nil {
-		log.Printf("%s router: %v", spec.app(obj), err)
+		log.Printf("%s router: %v", r.app, err)
 		return nil
 	}
-	r := &router{ctx: ctx, app: spec.app(obj), maxWait: slo / 2, stream: spec.Queue.Stream, group: spec.Queue.Group, peers: a.peers, senders: map[string]*transfer.Sender{},
-		redis: rc}
 	go func() {
 		transfer.Recover(ctx, r.redis, r.stream, r.group)
 		r.mu.Lock()
@@ -169,6 +207,20 @@ func (r *router) set(rates map[string]float64) {
 	}
 	for address := range rates {
 		if r.senders[address] != nil {
+			continue
+		}
+		if r.rabbit != nil {
+			if rates[address] <= 0 {
+				continue
+			}
+			conn, err := r.peers.wire.dial(address, agentRole)
+			if err != nil {
+				log.Printf("%s: RabbitMQ peer: %v", r.app, err)
+				continue
+			}
+			sender := &transfer.RabbitSender{Queue: *r.rabbit, App: r.app, Client: pb.NewRabbitTransferClient(conn), MaxWait: r.maxWait, Forwarded: &r.forwarded}
+			r.senders[address] = sender
+			go func() { defer conn.Close(); _ = sender.Run(r.ctx) }()
 			continue
 		}
 		client, err := r.peers.client(address)

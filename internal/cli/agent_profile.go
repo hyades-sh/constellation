@@ -171,6 +171,12 @@ func (a agent) collect(ctx context.Context, obj *unstructured.Unstructured, node
 	if err != nil {
 		return
 	}
+	if !spec.Queue.redis() {
+		if spec.Queue.DedicatedPod != "" {
+			a.collectRabbit(ctx, obj, node, o, spec.Queue)
+		}
+		return
+	}
 	o.commandStats = true
 	o.localNode = node
 	r, err := a.redisClient(ctx, obj.GetNamespace(), spec.Queue, -1)

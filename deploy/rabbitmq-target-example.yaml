@@ -1,0 +1,20 @@
+# Target cluster. Create the durable orders-overflow queue and its worker first.
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata:
+  name: orders-helper
+  namespace: shop
+spec:
+  deployment: order-helper
+  mode: Observe
+  batchSize: 5
+  queue:
+    type: rabbitmq
+    sourceApp: shop/orders
+    address: rabbitmq:15671
+    amqpAddress: rabbitmq:5671
+    tls: true
+    secretRef: rabbit-transfer
+    vhost: "/"
+    name: orders-overflow
+    dedicatedPod: rabbitmq-0 # omit for shared brokers

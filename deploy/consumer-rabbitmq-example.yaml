@@ -1,0 +1,15 @@
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata:
+  name: rabbit-orders
+spec:
+  mode: Observe
+  deployment: order-consumer
+  batchSize: 5
+  queue:
+    type: rabbitmq
+    address: rabbitmq:15671 # Management HTTPS listener
+    tls: true
+    secretRef: rabbit-monitor
+    vhost: "/"
+    name: orders

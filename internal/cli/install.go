@@ -132,14 +132,22 @@ func (a agent) template(ctx context.Context, obj *unstructured.Unstructured) *hu
 
 // installer runs applications of other clusters in this one, in the agent's namespace.
 type installer struct {
-	a        agent
-	ns       string
-	queue    string // host:port of the Redis for work from other clusters
-	redis    *redis.Client
-	registry string // where this cluster gets images; "" as in the home cluster
-	idle     time.Duration
-	copies   map[string]*installed
-	searched bool // for copies from before the agent started
+	a          agent
+	ns         string
+	queue      string // host:port of the Redis for work from other clusters
+	redis      *redis.Client
+	registry   string // where this cluster gets images; "" as in the home cluster
+	idle       time.Duration
+	startLimit time.Duration
+	copies     map[string]*installed
+	searched   bool // for copies from before the agent started
+}
+
+func (in *installer) limit() time.Duration {
+	if in.startLimit > 0 {
+		return in.startLimit
+	}
+	return defaultStartLimit
 }
 
 type installed struct {
@@ -310,7 +318,7 @@ func (in *installer) tend(ctx context.Context, st *installed) (*hubpb.App, error
 		if st.started.IsZero() {
 			st.started = now
 		}
-		if now.Sub(st.started) > startLimit {
+		if now.Sub(st.started) > in.limit() {
 			st.why, st.retry, st.started = in.a.cluster.WhyNotReady(ctx, in.ns, name), now.Add(retryAfter), time.Time{}
 			if err := in.stop(ctx, name); err != nil {
 				return nil, err

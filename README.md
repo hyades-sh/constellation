@@ -118,6 +118,9 @@ what `cluster-1` cannot do. If the load falls to 800, it sends nothing.
 
 So it is closer to a load balancer and an autoscaler in one, made for queues.
 
+For RabbitMQ, see [setup](deploy/README.md#rabbitmq), [multi-cluster transfer](deploy/README.md#rabbitmq-transfer) and [broker CPU profiling](deploy/README.md#rabbitmq-cpu-profiling).
+The multi-cluster instructions below use Redis Streams.
+
 ## What you need
 
 - Two or more Kubernetes clusters, and `kubectl` access to each of them.
@@ -282,7 +285,7 @@ Headscale server.
 
 ## Limits
 
-- Only Redis Streams (optional password/ACL via `queue.secretRef` and TLS via `queue.tls: true`).
+- Cross-cluster transfers support Redis Streams and RabbitMQ. RabbitMQ requires pre-provisioned helper queues and workers. Automatic application installation is Redis-only.
 - A message can be processed twice after a crash, so processing must be idempotent. The order is not kept.
 - Applications that use persistent/host volumes (other than `emptyDir`, `Secret`, and `ConfigMap`) or a custom service account are not installed in other clusters. Referenced Secrets and ConfigMaps are copied over mTLS with app-prefixed names and removed on `leave`.
 - Images must exist for the architecture of the other cluster.

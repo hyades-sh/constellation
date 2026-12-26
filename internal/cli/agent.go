@@ -28,12 +28,13 @@ import (
 )
 
 type agent struct {
-	consumers dynamic.ResourceInterface
-	cluster   *kube.Client
-	bundle    *arches.Bundle
-	streams   *streamSet // read by the Consumers of this namespace
-	peers     *peers
-	hub       *hubLink // nil: this cluster works alone
+	consumers  dynamic.ResourceInterface
+	cluster    *kube.Client
+	bundle     *arches.Bundle
+	streams    *streamSet // read by the Consumers of this namespace
+	peers      *peers
+	hub        *hubLink // nil: this cluster works alone
+	startLimit time.Duration
 }
 
 func newAgentCommand(opts *options) *cobra.Command {
@@ -73,7 +74,11 @@ func agentCommand(profiler bool) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		a := agent{dc.Resource(resource).Namespace(ns), kube.NewClient(cs), b, &streamSet{}, &peers{wire: *w}, nil}
+		startLimit, err := parseStartLimit(os.Getenv("START_LIMIT"))
+		if err != nil {
+			return err
+		}
+		a := agent{dc.Resource(resource).Namespace(ns), kube.NewClient(cs), b, &streamSet{}, &peers{wire: *w}, nil, startLimit}
 		ctx, cancel := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer cancel()
 		node := ""
@@ -83,7 +88,8 @@ func agentCommand(profiler bool) *cobra.Command {
 				return fmt.Errorf("NODE_NAME is required")
 			}
 		}
-		if addr := os.Getenv("RECEIVE_REDIS"); addr != "" && !profiler {
+		rabbitReceive := os.Getenv("RECEIVE_RABBITMQ") == "true"
+		if addr := os.Getenv("RECEIVE_REDIS"); (addr != "" || rabbitReceive) && !profiler {
 			if err := a.receive(ctx, addr); err != nil {
 				return err
 			}
@@ -96,8 +102,9 @@ func agentCommand(profiler bool) *cobra.Command {
 			if a.hub, err = newHubLink(addr, name, os.Getenv("ADDRESS"), a.peers); err != nil {
 				return err
 			}
+			a.hub.staleAfter = a.startLimit + 30*time.Second
 			if queue := os.Getenv("RECEIVE_REDIS"); os.Getenv("INSTALL_APPS") == "true" && queue != "" {
-				a.hub.installer = &installer{a: a, ns: ns, queue: queue, idle: idleLimit, registry: os.Getenv("IMAGE_REGISTRY"), copies: map[string]*installed{},
+				a.hub.installer = &installer{a: a, ns: ns, queue: queue, idle: idleLimit, startLimit: a.startLimit, registry: os.Getenv("IMAGE_REGISTRY"), copies: map[string]*installed{},
 					redis: redis.NewClient(&redis.Options{Addr: queue, ContextTimeoutEnabled: true})}
 				log.Printf("installing applications of other clusters when the hub needs them here")
 			}
@@ -108,7 +115,7 @@ func agentCommand(profiler bool) *cobra.Command {
 					a.hub.installer.idle = leavingLimit
 				}
 				log.Printf("leaving: no more work from other clusters")
-			} else if secret := os.Getenv("NETWORK_SECRET"); secret != "" && os.Getenv("RECEIVE_REDIS") != "" {
+			} else if secret := os.Getenv("NETWORK_SECRET"); secret != "" && (os.Getenv("RECEIVE_REDIS") != "" || rabbitReceive) {
 				go a.findAddress(ctx, ns, secret)
 			}
 			go a.hub.lookAtNodes(ctx, a.cluster)
@@ -179,8 +186,11 @@ func (a agent) run(ctx context.Context, node string) error {
 					child, cancel := context.WithCancel(ctx)
 					w = worker{key: key, stop: cancel}
 					if node == "" {
-						go a.observe(child, obj)
+						if a.hub != nil && ok {
+							a.hub.forget(name)
+						}
 						w.router = a.route(child, obj)
+						go a.observe(child, obj, w.router)
 					} else {
 						go a.collect(child, obj, node)
 					}
@@ -189,7 +199,12 @@ func (a agent) run(ctx context.Context, node string) error {
 					w.router.set(map[string]float64{to: forwardRate(obj)})
 				}
 				if a.hub != nil {
-					a.hub.offer(name, a.template(ctx, obj))
+					kind, _, _ := unstructured.NestedString(obj.Object, "spec", "queue", "type")
+					if (queueSpec{Type: kind}).redis() {
+						a.hub.offer(name, a.template(ctx, obj))
+					} else {
+						a.hub.offer(name, nil)
+					}
 				}
 				next[name] = w
 			}
@@ -242,11 +257,14 @@ func decodeField(v, dst any) error {
 
 // foreign reports whether the Consumer works on messages of another cluster. They are never sent on.
 func (spec consumerSpec) foreign() bool {
-	return strings.HasPrefix(spec.Queue.Stream, transfer.StreamPrefix)
+	return spec.Queue.SourceApp != "" || strings.HasPrefix(spec.Queue.Stream, transfer.StreamPrefix)
 }
 
 // app names the application: the Consumer in its home cluster, as namespace/name.
 func (spec consumerSpec) app(obj *unstructured.Unstructured) string {
+	if spec.Queue.SourceApp != "" {
+		return spec.Queue.SourceApp
+	}
 	if spec.foreign() {
 		return strings.TrimPrefix(spec.Queue.Stream, transfer.StreamPrefix)
 	}
@@ -260,13 +278,28 @@ func (spec consumerSpec) observer(namespace string) (observer, error) {
 		return observer{}, fmt.Errorf("the Consumer needs mode Observe or Auto and a fixed batchSize for stream metrics")
 	}
 	q := spec.Queue
+	if !q.redis() {
+		if q.Type != "rabbitmq" {
+			return observer{}, fmt.Errorf("unknown queue type %q", q.Type)
+		}
+		if spec.BatchSize <= 0 || spec.Metrics == "TestApp" || q.Name == "" || q.SecretRef == "" || q.Address == "" || q.Stream != "" || q.Group != "" || q.DedicatedDeployment != "" || spec.Remote != nil {
+			return observer{}, fmt.Errorf("RabbitMQ requires address, name, secretRef and fixed batchSize; Redis settings, TestApp and remote are unsupported")
+		}
+		if (spec.Forward.Address != "" || q.SourceApp != "") && q.AMQPAddress == "" {
+			return observer{}, fmt.Errorf("RabbitMQ transfer requires queue.amqpAddress")
+		}
+		if q.SourceApp != "" && (spec.Forward.Address != "" || strings.Count(q.SourceApp, "/") != 1 || strings.HasPrefix(q.SourceApp, "/") || strings.HasSuffix(q.SourceApp, "/")) {
+			return observer{}, fmt.Errorf("sourceApp must be namespace/name and cannot be forwarded again")
+		}
+		return observer{ns: namespace, deploy: spec.Deployment, groupBatch: spec.BatchSize, forwards: q.AMQPAddress != "" && !spec.foreign()}, nil
+	}
 	return observer{ns: namespace, deploy: spec.Deployment, addr: q.Address, stream: q.Stream, group: q.Group, redisDeploy: q.DedicatedDeployment, groupBatch: spec.BatchSize, forwards: !spec.foreign()}, nil
 }
 
 // fitEvery limits how often the agent lists the cluster's nodes and pods per Consumer.
 const fitEvery = 30 * time.Second
 
-func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
+func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, route *router) {
 	var spec consumerSpec
 	name := obj.GetName()
 	var saved *savedCapacity
@@ -307,6 +340,11 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			var encoded map[string]any
 			if err = decodeField(status, &encoded); err == nil {
 				// Retain the collectors' independently patched node reports.
+				if spec.Queue.DedicatedPod != "" {
+					if report, ok, _ := unstructured.NestedMap(latest.Object, "status", "brokerCPU"); ok {
+						encoded["brokerCPU"] = report
+					}
+				}
 				if reports, ok, _ := unstructured.NestedMap(latest.Object, "status", "nodeSamples"); ok {
 					encoded["nodeSamples"] = reports
 				}
@@ -355,12 +393,25 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 		fail(err)
 		return
 	}
-	r, err := a.redisClient(ctx, obj.GetNamespace(), spec.Queue, -1)
+	b, err := a.openBroker(ctx, o, spec.Queue)
 	if err != nil {
 		fail(err)
 		return
 	}
-	defer r.Close()
+	defer b.Close()
+	clustered := spec.Queue.redis() || spec.Queue.AMQPAddress != ""
+	if rabbit, ok := b.(*rabbitBroker); ok && spec.foreign() {
+		if os.Getenv("RECEIVE_RABBITMQ") != "true" {
+			fail(fmt.Errorf("sourceApp requires RECEIVE_RABBITMQ=true"))
+			return
+		}
+		unregister := a.streams.rabbit.Register(spec.app(obj), rabbit.queue)
+		defer unregister()
+	}
+	if o.forwards && !spec.Queue.redis() && (a.hub != nil || spec.Forward.Address != "") && route == nil {
+		fail(fmt.Errorf("RabbitMQ router unavailable"))
+		return
+	}
 	var model *arches.Arches
 	var revision string
 	var samples []reading
@@ -383,7 +434,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 	}
 	var demand demandWindow
 	if spec.Mode == "Auto" {
-		auto = &scaler{cluster: a.cluster, ns: obj.GetNamespace(), deployment: spec.Deployment, min: spec.MinReplicas}
+		auto = &scaler{cluster: a.cluster, ns: obj.GetNamespace(), deployment: spec.Deployment, min: spec.MinReplicas, startLimit: a.startLimit}
 		auto.last, _, _ = unstructured.NestedString(obj.Object, "status", "lastScale")
 	}
 	settled := false // the last reading was stable
@@ -399,7 +450,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 		if auto != nil && !settled {
 			autoErr = auto.place(ctx)
 		}
-		s, err := o.read(ctx, a.cluster, r)
+		s, err := o.readBroker(ctx, a.cluster, b)
 		settled = err == nil && s.Stable
 		if err != nil {
 			samples = nil
@@ -411,7 +462,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			continue
 		}
 		if model == nil || revision != s.Revision {
-			model, err = arches.NewOnline(a.bundle, arches.Options{Policy: arches.PolicyFixed, FixedBatch: o.groupBatch, SLOMS: float64(slo) / float64(time.Millisecond)})
+			model, err = arches.NewOnline(a.bundle, arches.Options{Policy: arches.PolicyFixed, FixedBatch: o.groupBatch, SLOMS: float64(slo) / float64(time.Millisecond), DrainSeconds: drainWindow(slo)})
 			if err != nil {
 				fail(err)
 				return
@@ -439,7 +490,13 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			publish(status)
 			continue
 		}
-		tracker.observe(s)
+		if route != nil && route.rabbit != nil {
+			s.forwarded = route.forwarded.Load()
+			s.ackIncludesForwarded = true
+		}
+		if !s.ackIncludesForwarded {
+			tracker.observe(s)
+		}
 		samples = append(samples, s)
 		if len(samples) < 6 {
 			continue
@@ -453,12 +510,14 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			continue
 		}
 		estRate, estOK := tracker.rate()
-		m.CapacityMsgS = &estRate
+		if !s.ackIncludesForwarded {
+			m.CapacityMsgS = &estRate
+		}
 		status := map[string]any{"phase": "Learning", "readyReplicas": s.Ready, "batchSize": s.batch, "incomingMsgPerSec": m.IncomingMsgS, "completedMsgPerSec": m.CompletedMsgS, "saturated": m.Saturated, "backlog": s.backlog}
 		if o.forwards && (a.hub != nil || spec.Forward.Address != "") {
 			status["forwardedMsgPerSec"] = forwarded
 		}
-		if a.hub != nil {
+		if clustered && a.hub != nil {
 			// ARCHES and the plan decide for the load that the hub wants to send here, not only for the part
 			// that the workers can already take.
 			m.IncomingMsgS = max(m.IncomingMsgS, a.hub.load(spec.app(obj), spec.foreign()))
@@ -496,7 +555,13 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 		var next nextWorker
 		latest, getErr := a.consumers.Get(ctx, name, meta.GetOptions{})
 		unchanged := getErr == nil && latest.GetUID() == obj.GetUID() && latest.GetGeneration() == obj.GetGeneration()
-		if unchanged {
+		if unchanged && !spec.Queue.redis() {
+			lookForRoom(s)
+			if spec.Queue.DedicatedPod != "" {
+				rabbitProfileStatus(status, latest, time.Now())
+			}
+			next = skipNextWorker("RabbitMQ uses ARCHES without Redis placement profiling")
+		} else if unchanged {
 			applyProfile(status, latest, s)
 		} else {
 			status["profileState"] = "WaitingForSamples"
@@ -546,7 +611,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 				planLimits{min: spec.MinReplicas, max: min(spec.MaxReplicas, a.bundle.MaxPods), settled: peak, waiting: model.Waiting(m)})
 		}
 		status["nextWorker"] = next
-		if a.hub != nil {
+		if clustered && a.hub != nil {
 			lookForRoom(s)
 			app := &hubpb.App{App: spec.app(obj), Remote: spec.foreign(), SloMs: float64(slo) / float64(time.Millisecond),
 				Incoming: arrived, Completed: m.CompletedMsgS, Backlog: s.backlog, Capacity: measured,
@@ -555,6 +620,8 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 				app.Capacity = *next.Current
 			} else if v, ok := model.EstimatedCapacity(s.batch, s.Ready); measured == 0 && ok {
 				app.Capacity = v
+			} else if app.Capacity == 0 && s.ackIncludesForwarded && m.Saturated && m.CompletedMsgS > 0 {
+				app.Capacity = m.CompletedMsgS
 			}
 			if auto != nil && !time.Now().Before(auto.noAddsUntil) {
 				for _, h := range fit.Hosts {
@@ -568,7 +635,14 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured) {
 			n, source := recommend(archesReplicas, next.Plan, spec.MinReplicas, spec.MaxReplicas)
 			status["recommendedReplicas"], status["recommendationSource"] = n, source
 			if auto != nil && unchanged {
-				scaled, err := auto.apply(ctx, s.Desired, n, source, next.Plan, fit)
+				inFlight := max(int64(0), s.backlog-s.lag)
+				var busy map[string]int64
+				if n < s.Desired && inFlight > 0 {
+					if m, err := b.busyConsumers(ctx); err == nil {
+						busy = m
+					}
+				}
+				scaled, err := auto.apply(ctx, s.Desired, n, source, next.Plan, fit, inFlight, busy)
 				if err != nil {
 					status["message"] = err.Error()
 				}

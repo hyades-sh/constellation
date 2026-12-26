@@ -10,18 +10,12 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-type queueSpec struct {
-	Address             string `json:"address"`
-	Stream              string `json:"stream"`
-	Group               string `json:"group"`
-	DedicatedDeployment string `json:"dedicatedDeployment"`
-	SecretRef           string `json:"secretRef"`
-	TLS                 bool   `json:"tls"`
-}
-
 // redisOptions builds go-redis options from the Consumer's queue spec and optional Secret data.
 // Supported Secret keys: "password", optional "username", optional "ca.crt" (when TLS is enabled).
 func redisOptions(q queueSpec, secret map[string][]byte, maxRetries int) (*redis.Options, error) {
+	if !q.redis() {
+		return nil, fmt.Errorf("expected Redis queue, got %q", q.Type)
+	}
 	opts := &redis.Options{
 		Addr:                  q.Address,
 		MaxRetries:            maxRetries,

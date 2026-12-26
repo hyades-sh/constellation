@@ -24,3 +24,54 @@ func TestAllowedWorkers(t *testing.T) {
 		t.Error("after a failed scale-up:", up, down)
 	}
 }
+
+func TestParseStartLimit(t *testing.T) {
+	if d, err := parseStartLimit(""); err != nil || d != defaultStartLimit {
+		t.Fatalf("empty: %v, %v", d, err)
+	}
+	if d, err := parseStartLimit("10m"); err != nil || d != 10*time.Minute {
+		t.Fatalf("10m: %v, %v", d, err)
+	}
+	for _, bad := range []string{"0s", "-5s", "nope"} {
+		if _, err := parseStartLimit(bad); err == nil {
+			t.Errorf("expected error for %q", bad)
+		}
+	}
+}
+
+func TestDrainWindow(t *testing.T) {
+	for _, tc := range []struct {
+		slo  time.Duration
+		want float64
+	}{
+		{2 * time.Second, 60},
+		{60 * time.Second, 60},
+		{5 * time.Minute, 270},
+		{15 * time.Minute, 810},
+	} {
+		if got := drainWindow(tc.slo); got != tc.want {
+			t.Errorf("drainWindow(%s) = %v, want %v", tc.slo, got, tc.want)
+		}
+	}
+}
+
+func TestStartLimitDefaultsAndPropagation(t *testing.T) {
+	if got := (&scaler{}).limit(); got != defaultStartLimit {
+		t.Fatalf("scaler default: %v", got)
+	}
+	if got := (&scaler{startLimit: 8 * time.Minute}).limit(); got != 8*time.Minute {
+		t.Fatalf("scaler custom: %v", got)
+	}
+	if got := (&installer{}).limit(); got != defaultStartLimit {
+		t.Fatalf("installer default: %v", got)
+	}
+	if got := (&installer{startLimit: 8 * time.Minute}).limit(); got != 8*time.Minute {
+		t.Fatalf("installer custom: %v", got)
+	}
+	if got := (&hubLink{}).staleLimit(); got != defaultStaleAfter {
+		t.Fatalf("hubLink default: %v", got)
+	}
+	if got := (&hubLink{staleAfter: 9 * time.Minute}).staleLimit(); got != 9*time.Minute {
+		t.Fatalf("hubLink custom: %v", got)
+	}
+}

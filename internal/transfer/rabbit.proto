@@ -1,0 +1,35 @@
+syntax = "proto3";
+package constellation.transfer.v1;
+option go_package = "github.com/kemalcanbora/constellation/internal/transfer/transferpb";
+import "transfer.proto";
+
+// Separate method so an older Redis receiver cannot accept AMQP messages.
+service RabbitTransfer {
+  rpc Publish(RabbitBatch) returns (Receipt);
+}
+message RabbitBatch {
+  string app = 1;
+  repeated Publication messages = 2; // empty for readiness probes
+}
+message Publication {
+  bytes body = 1;
+  string content_type = 2;
+  string content_encoding = 3;
+  uint32 delivery_mode = 4;
+  uint32 priority = 5;
+  string correlation_id = 6;
+  string reply_to = 7;
+  string expiration = 8;
+  string message_id = 9;
+  optional int64 timestamp = 10;
+  string type = 11;
+  string user_id = 12;
+  string app_id = 13;
+  repeated Header headers = 14;
+}
+message Header {
+  string key = 1;
+  string kind = 2;
+  bytes value = 3;
+  repeated Header children = 4;
+}

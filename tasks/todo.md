@@ -41,6 +41,15 @@
 - [x] A volume for constellation-redis that outlives its pod (`constellation join` auto-detects default StorageClass or
       uses `--storage-class` / `--storage-size`, falls back to `emptyDir` when none exists; `leave` deletes the PVC.
       Verified on `k3s-pc` `local-path` 25 Dec 2026: stream entry survived `constellation-redis` pod deletion).
+- [x] RabbitMQ broker support (management observation, AMQP/gRPC transfer over mTLS, cgroup CPU profiling) and Redis
+      sender zero-rate token reset (`internal/transfer/sender.go`). Verified end-to-end over Headscale (`k3s-pc` <-> `agx15`,
+      69–70 ms RTT, 0 missing / 0 duplicates across 43,200+ messages; warm RabbitMQ with `--round=5s` achieved 0.00% late,
+      1556 ms p95; 26 Dec 2026).
+- [x] Graceful scale-down (`internal/kube/scale.go` `ScaleDown`, `internal/cli/scale.go`), configurable `START_LIMIT`
+      (propagated to scaler undo, remote installer, and hub staleness), and SLO-aware backlog drain window
+      (`max(60s, 0.9*SLO)` in `internal/hub/decide.go` and `internal/cli/agent.go`). Verified with `go vet ./...`,
+      `go test -count=1 ./...`, and live 20 s job tests on `k3s-pc` (26 Dec 2026: idle pod deleted mid-job while busy pod
+      protected with `pod-deletion-cost=100`; scale-down deferred while all pods busy; 0 interrupted jobs).
 - [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
 - [ ] Kafka.
 - [ ] Capacity forecasts for placements that were never seen, and for other kinds of applications than the test one.

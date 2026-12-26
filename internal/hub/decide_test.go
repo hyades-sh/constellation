@@ -224,3 +224,21 @@ func TestSharesFreeSpace(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A long-SLO workload drains its backlog over 90% of its SLO instead of a fixed 60 s window,
+// so 10 queued 60 s jobs with a 15 min SLO stay on 1 home worker without overflowing.
+func TestLongSLODrainDoesNotOverProvision(t *testing.T) {
+	each := 1.0 / 60.0 // one 60 s GPU job per minute
+	a := &pb.App{App: "gpu", SloMs: 15 * 60 * 1000, Incoming: 0, Completed: each, Capacity: each, Workers: 1, Batch: 1, Backlog: 10, Fits: 1, MayAdd: 0, Share: 0.5}
+	b := &pb.App{App: "gpu", Remote: true, SloMs: 15 * 60 * 1000, Capacity: each, Workers: 1, Batch: 1, Fits: 4, MayAdd: 3, Share: 0.5}
+	if got := leaving([]*pb.Report{cluster("a", reachAll, a), cluster("b", nil, b)}, nil); len(got) != 0 {
+		t.Fatalf("expected 10 x 60s jobs to fit 15m SLO on 1 worker, got overflow: %+v", got)
+	}
+	// With 20 queued 60 s jobs, 20 / 810s = 0.0247/s > 0.0167/s, so excess overflows cleanly.
+	a.Backlog = 20
+	got := leaving([]*pb.Report{cluster("a", reachAll, a), cluster("b", nil, b)}, nil)
+	want := (20.0/810.0 - each) / (1 + Margin)
+	if len(got) != 1 || got[0].To != "b" || math.Abs(got[0].Wanted-want) > 1e-4 {
+		t.Fatalf("expected overflow %.5f, got %+v", want, got)
+	}
+}

@@ -82,9 +82,9 @@ const (
 	hubConnected = "hub: connected"
 	// keepOrders is how long the routers go on without the hub. Then every cluster works alone.
 	keepOrders = time.Minute
-	// staleAfter is the age at which a measurement is no longer reported. Nothing is measured while the
-	// workers of an application change.
-	staleAfter = startLimit + 30*time.Second
+	// defaultStaleAfter is the age at which a measurement is no longer reported when startLimit is default.
+	// Nothing is measured while the workers of an application change.
+	defaultStaleAfter = defaultStartLimit + 30*time.Second
 )
 
 // hubLink reports to the hub and applies its orders.
@@ -93,6 +93,7 @@ type hubLink struct {
 	cluster, address string
 	peers            *peers
 	installer        *installer // nil: applications of other clusters are not installed here
+	staleAfter       time.Duration
 
 	mu      sync.Mutex
 	apps    map[string]measuredApp // by Consumer
@@ -130,11 +131,18 @@ func (l *hubLink) measured(consumer string, app *hubpb.App) {
 	l.apps[consumer] = measuredApp{app, time.Now()}
 }
 
+func (l *hubLink) staleLimit() time.Duration {
+	if l.staleAfter > 0 {
+		return l.staleAfter
+	}
+	return defaultStaleAfter
+}
+
 // notRunning reports an application without measured workers, unless there is a measurement.
 func (l *hubLink) notRunning(consumer string, app *hubpb.App) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if old, ok := l.apps[consumer]; !ok || old.Workers == 0 || time.Since(old.at) > staleAfter {
+	if old, ok := l.apps[consumer]; !ok || old.Workers == 0 || time.Since(old.at) > l.staleLimit() {
 		l.apps[consumer] = measuredApp{app, time.Now()}
 	}
 }
@@ -268,7 +276,7 @@ func (l *hubLink) report() *hubpb.Report {
 	r := &hubpb.Report{Cluster: l.cluster, Address: l.address, LatencyMs: l.latency,
 		Nodes: l.space.Nodes, Cpu: l.space.Cpu, CpuFree: l.space.CpuFree, Memory: l.space.Memory, MemoryFree: l.space.MemoryFree}
 	for name, a := range l.apps {
-		if time.Since(a.at) > staleAfter {
+		if time.Since(a.at) > l.staleLimit() {
 			delete(l.apps, name)
 			continue
 		}

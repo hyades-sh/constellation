@@ -332,3 +332,19 @@ func TestRefusals(t *testing.T) {
 		t.Fatal("forwarded work from another cluster")
 	}
 }
+
+func TestZeroRateDropsOldTokens(t *testing.T) {
+	l := newLab(t)
+	l.sender.SetRate(1000)
+	stop := l.start()
+	defer stop()
+	// Let tokens accumulate on an empty stream, then stop forwarding before new work arrives.
+	time.Sleep(300 * time.Millisecond)
+	l.sender.SetRate(0)
+	time.Sleep(200 * time.Millisecond)
+	l.add(0, 50)
+	time.Sleep(300 * time.Millisecond)
+	if home, away := l.check(50, false); home != 50 || away != 0 {
+		t.Fatalf("forwarded while rate was 0: home=%d away=%d", home, away)
+	}
+}

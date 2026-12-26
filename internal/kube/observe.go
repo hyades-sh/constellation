@@ -100,3 +100,28 @@ func (c *Client) RedisBudget(ctx context.Context, ns, name string) (float64, str
 	}
 	return cores, p.Spec.NodeName, fmt.Sprintf("%s/%d", p.UID, p.Status.ContainerStatuses[0].RestartCount), nil
 }
+
+// BrokerPod identifies a dedicated RabbitMQ pod, including a StatefulSet replica.
+// A zero limit denotes an unbounded container, not a one-core limit.
+type BrokerPod struct {
+	UID, Node string
+	Restarts  int32
+	Limit     float64
+}
+
+func (c *Client) BrokerPod(ctx context.Context, ns, name string) (BrokerPod, error) {
+	pods, err := c.cs.CoreV1().Pods(ns).List(ctx, meta.ListOptions{FieldSelector: "metadata.name=" + name})
+	if err != nil {
+		return BrokerPod{}, err
+	}
+	for _, p := range pods.Items {
+		if p.Name != name {
+			continue
+		}
+		if p.DeletionTimestamp != nil || len(p.Spec.Containers) != 1 || len(p.Status.ContainerStatuses) != 1 || !p.Status.ContainerStatuses[0].Ready {
+			break
+		}
+		return BrokerPod{UID: string(p.UID), Node: p.Spec.NodeName, Restarts: p.Status.ContainerStatuses[0].RestartCount, Limit: p.Spec.Containers[0].Resources.Limits.Cpu().AsApproximateFloat64()}, nil
+	}
+	return BrokerPod{}, fmt.Errorf("expected a dedicated ready single-container RabbitMQ pod %q", name)
+}

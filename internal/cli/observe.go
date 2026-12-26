@@ -62,11 +62,16 @@ type reading struct {
 	at, redisAt                time.Time
 	batch                      int
 	added, acked, lag, backlog int64
-	forwarded                  int64 // messages that left for another cluster: in added, not in acked
+	ackIncludesForwarded       bool
+	forwarded                  int64 // messages sent to another cluster
 	age                        float64
 }
 
 func (o observer) read(ctx context.Context, k *kube.Client, r *redis.Client) (reading, error) {
+	return o.readBroker(ctx, k, redisBroker{r, o})
+}
+
+func (o observer) readBroker(ctx context.Context, k *kube.Client, b broker) (reading, error) {
 	var s reading
 	p, err := k.Placement(ctx, o.ns, o.deploy)
 	if err != nil {
@@ -79,6 +84,12 @@ func (o observer) read(ctx context.Context, k *kube.Client, r *redis.Client) (re
 			return s, err
 		}
 	}
+	return b.sample(ctx, s)
+}
+
+func (b redisBroker) sample(ctx context.Context, s reading) (reading, error) {
+	o, r := b.observer, b.Client
+	var err error
 	// XINFO STREAM embeds first/last payloads. Request group metadata only.
 	pipe := r.TxPipeline()
 	var clock *redis.TimeCmd
@@ -219,6 +230,11 @@ func windowMetrics(samples []reading) (arches.Metrics, bool) {
 	m := arches.Metrics{ReadyPods: last.Ready, DesiredPods: last.Desired, BatchSize: last.batch, OldestAgeMS: last.age, Backlog: float64(last.backlog),
 		// What left is done elsewhere: ARCHES must not size this cluster for it.
 		IncomingMsgS: max(0, float64(last.added-last.forwarded-first.added+first.forwarded)/dt), CompletedMsgS: float64(last.acked-first.acked) / dt, Saturated: true}
+	if last.ackIncludesForwarded {
+		// Management counters refresh asynchronously. Subtract the router's ACKs
+		// over the complete window, never from individual one-second readings.
+		m.CompletedMsgS = max(0, m.CompletedMsgS-float64(last.forwarded-first.forwarded)/dt)
+	}
 	prev := first
 	for _, s := range samples {
 		if s.redisID != first.redisID || s.quota != first.quota || s.cpu < prev.cpu || !s.Stable || s.Placement != first.Placement || s.batch != first.batch || s.at.Sub(prev.at) > 2*time.Second || s.acked < prev.acked || s.added < prev.added {

@@ -89,13 +89,19 @@ func (s *Sender) Run(ctx context.Context) error {
 	last := time.Now()
 	for ctx.Err() == nil {
 		sleep(ctx, pause)
+		rate := math.Float64frombits(s.rate.Load())
 		now := time.Now()
-		tokens = min(tokens+now.Sub(last).Seconds()*math.Float64frombits(s.rate.Load()), maxBatch)
+		if rate <= 0 {
+			tokens, last = 0, now
+			continue
+		}
+		tokens = min(tokens+now.Sub(last).Seconds()*rate, maxBatch)
 		last = now
 		if tokens < 1 {
 			continue
 		}
-		msgs, err := read(ctx, s.Redis, s.Stream, s.Group, consumerPrefix+":"+s.Target, ">", int64(tokens))
+		n := int64(tokens)
+		msgs, err := read(ctx, s.Redis, s.Stream, s.Group, consumerPrefix+":"+s.Target, ">", n)
 		if err != nil {
 			if ctx.Err() == nil {
 				log.Printf("%s: %v", s.App, err)
@@ -104,6 +110,9 @@ func (s *Sender) Run(ctx context.Context) error {
 			continue
 		}
 		tokens -= float64(len(msgs))
+		if int64(len(msgs)) < n {
+			tokens = min(tokens, 1)
+		}
 		if len(msgs) > 0 && !s.forward(ctx, msgs) {
 			tokens, last = 0, time.Now()
 		}

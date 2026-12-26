@@ -3,6 +3,7 @@ module github.com/kemalcanbora/constellation
 go 1.27.0
 
 require (
+	github.com/rabbitmq/amqp091-go v1.10.0
 	github.com/redis/go-redis/v9 v9.24.1
 	github.com/spf13/cobra v1.10.2
 	google.golang.org/grpc v1.86.0

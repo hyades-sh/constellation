@@ -90,7 +90,7 @@ var agentFiles = []string{"consumer-crd.yaml", "cluster-role.yaml", "network-rol
 
 func (s *setup) agentObjects(t joinToken, installApps bool) ([]*unstructured.Unstructured, error) {
 	files := agentFiles
-	env := map[string]string{"HUB": t.Hub, "CLUSTER": t.Cluster, "NETWORK_SECRET": agentName + "-network", "RECEIVE_REDIS": "constellation-redis:6379",
+	env := map[string]string{"HUB": t.Hub, "CLUSTER": t.Cluster, "NETWORK_SECRET": agentName + "-network", "RECEIVE_REDIS": "constellation-redis:6379", "RECEIVE_RABBITMQ": "true",
 		"LEAVING": "false"} // it may be left over from a leave that did not finish
 	if installApps {
 		files = append([]string{"install-role.yaml"}, files...)
