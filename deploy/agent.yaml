@@ -97,6 +97,8 @@ spec:
       labels: {app: constellation-profiler}
     spec:
       nodeSelector: {kubernetes.io/os: linux}
+      tolerations:
+        - operator: Exists
       serviceAccountName: constellation-profiler
       securityContext:
         runAsNonRoot: true
@@ -116,6 +118,8 @@ spec:
               valueFrom:
                 fieldRef: {fieldPath: spec.nodeName}
             - {name: CGROUP_ROOT, value: /host-cgroup}
+            - {name: NVIDIA_VISIBLE_DEVICES, value: all}
+            - {name: NVIDIA_DRIVER_CAPABILITIES, value: utility}
           volumeMounts:
             - {name: cgroups, mountPath: /host-cgroup, readOnly: true}
           securityContext:

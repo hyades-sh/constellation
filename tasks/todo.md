@@ -50,6 +50,17 @@
       (`max(60s, 0.9*SLO)` in `internal/hub/decide.go` and `internal/cli/agent.go`). Verified with `go vet ./...`,
       `go test -count=1 ./...`, and live 20 s job tests on `k3s-pc` (26 Dec 2026: idle pod deleted mid-job while busy pod
       protected with `pod-deletion-cost=100`; scale-down deferred while all pods busy; 0 interrupted jobs).
+- [x] Embedded read-only Web UI (`internal/hub/ui/index.html`) + `constellation ui` (`internal/cli/ui.go`) + real kernel
+      hardware telemetry (`internal/cli/node_load.go`: `/proc/stat`, `/proc/meminfo`, Jetson `/sys/devices/**/gpu.0/load`,
+      and `nvidia-smi` for desktop/datacenter GPUs; `deploy/Dockerfile` on `gcr.io/distroless/base-debian12:nonroot`).
+      Verified live on `k3s-pc` (RTX 4070) -> `agx15` (`agx2`/`agx13`/`agx15` Jetsons) over Headscale + mTLS with real
+      PyTorch CUDA FP16 matmul overflow (27 Dec 2026: 10.4 jobs/s in, RTX 4070 84–100% live GPU load at 7.35/s cap,
+      3.67/s routed over 69 ms RTT to `agx15` Jetsons at up to 100% live GPU load).
+- [ ] Rolling 5 s background sampler for GPU live load in `node_load.go` (to smooth instantaneous `0% <-> 100%` spikes
+      between jobs) and `tolerations`-aware `measure.Fits` / `WorkerFit` (so tainted GPU nodes like `k3s-pc/ubuntu`
+      can accept multi-arch tolerant workloads before overflowing).
+- [ ] Managed vs self-hosted Headscale onboarding (multi-tenant ACLs, optional mirror flags for Tailscale/Redis images,
+      and 5 s default hub round).
 - [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
 - [ ] Kafka.
 - [ ] Capacity forecasts for placements that were never seen, and for other kinds of applications than the test one.

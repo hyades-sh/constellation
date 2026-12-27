@@ -20,13 +20,15 @@ type Server struct {
 	pb.UnimplementedHubServer
 	Round time.Duration
 
-	mu      sync.Mutex
-	started time.Time
-	reports map[string]received
-	flows   map[lane]float64 // of the last decision
-	ready   map[lane]bool    // clusters that only get ready, of the last decision
-	history map[source]*history
-	told    map[string]string // problems that were logged, by cluster and application
+	mu       sync.Mutex
+	started  time.Time
+	reports  map[string]received
+	flows    map[lane]float64 // of the last decision
+	ready    map[lane]bool    // clusters that only get ready, of the last decision
+	history  map[source]*history
+	told     map[string]string // problems that were logged, by cluster and application
+	timeline []TimelinePoint   // recent snapshots for the web UI, capped in memory
+	lastSnap time.Time
 }
 
 type received struct {
@@ -75,6 +77,7 @@ func (s *Server) Exchange(_ context.Context, r *pb.Report) (*pb.Orders, error) {
 	}
 	slices.SortFunc(reports, func(a, b *pb.Report) int { return cmp.Compare(a.Cluster, b.Cluster) })
 	flows := s.decide(reports)
+	s.recordTimeline(now)
 	for _, t := range r.Templates {
 		s.tell(r.Cluster, t.App, t.Problem)
 	}

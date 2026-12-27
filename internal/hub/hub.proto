@@ -23,6 +23,30 @@ message Report {
   double cpu_free = 8;
   double memory = 9;  // bytes
   double memory_free = 10;
+  repeated NodeInfo node_list = 11;
+  int32 gpu = 12;
+  int32 gpu_free = 13;
+}
+
+// NodeInfo is one node in a cluster, for status and the web UI.
+message NodeInfo {
+  string name = 1;
+  string arch = 2;
+  bool ready = 3;
+  bool schedulable = 4;
+  double cpu = 5;
+  double cpu_free = 6;
+  double memory = 7;
+  double memory_free = 8;
+  int32 gpu = 9;
+  int32 gpu_free = 10;
+  string gpu_model = 11;
+  int32 pods = 12;
+  int32 max_pods = 13;
+  // Real live hardware utilization percentages (0..100), or negative when unmeasured.
+  double cpu_load_pct = 14;
+  double memory_load_pct = 15;
+  double gpu_load_pct = 16;
 }
 
 // Template is what another cluster needs to install an application.
@@ -49,6 +73,8 @@ message App {
   string problem = 13;  // why this cluster cannot install the application
   int64 arrived = 14;  // messages that ever arrived, as a counter; for the application's own queue only
   int64 arrived_ms = 15;  // when it was read, Unix milliseconds
+  string broker = 16;  // "redis" or "rabbitmq"
+  string placement = 17;  // comma-separated node names hosting current workers
 }
 
 // Orders tell one agent what to do until the next round.

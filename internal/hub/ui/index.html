@@ -1,0 +1,746 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230ea5e9'/%3E%3Ccircle cx='9' cy='23' r='3' fill='%23fff'/%3E%3Ccircle cx='23' cy='21' r='3' fill='%23fff'/%3E%3Ccircle cx='16' cy='9' r='3' fill='%23fff'/%3E%3Cpath d='M10.5 21L14.8 11.2M17.4 11.1L21.5 18.6M11.8 22.6L20.2 21.3' stroke='%23fff' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>Constellation — Multi-Cluster Queue &amp; GPU Control</title>
+<style>
+:root{
+  --bg:#090d16;
+  --surface:#101726;
+  --surface-2:#151f33;
+  --border:#1e2c47;
+  --border-hi:#2d4269;
+  --text:#e6edf8;
+  --muted:#8797b3;
+  --dim:#5a6a87;
+  --accent:#38bdf8;
+  --green:#34d399;
+  --amber:#fbbf24;
+  --rose:#fb7185;
+  --violet:#a78bfa;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1440px;margin:0 auto;padding:18px 22px 48px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--border);margin-bottom:18px}
+.brand{display:flex;align-items:center;gap:11px}
+.logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#0ea5e9,#6366f1);display:grid;place-items:center;box-shadow:0 0 24px rgba(56,189,248,.28)}
+.brand h1{margin:0;font-size:17px;font-weight:650;letter-spacing:-.02em}
+.brand span{font-size:12px;color:var(--muted);display:block;margin-top:1px}
+.controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;background:var(--surface);border:1px solid var(--border);font-size:12px;color:var(--muted);font-family:var(--mono)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.dot.warn{background:var(--amber);box-shadow:0 0 10px var(--amber)}
+.dot.err{background:var(--rose);box-shadow:0 0 10px var(--rose)}
+.btn{background:var(--surface);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 11px;font-size:12px;font-weight:500;cursor:pointer;transition:border-color .15s,background .15s}
+.btn:hover{border-color:var(--border-hi);background:var(--surface-2)}
+.btn.active{border-color:var(--accent);color:var(--accent)}
+.banner{display:none;margin-bottom:14px;padding:10px 14px;border-radius:10px;background:rgba(251,113,133,.1);border:1px solid rgba(251,113,133,.35);color:#fecdd3;font-size:13px}
+.banner.show{display:flex;align-items:center;justify-content:space-between;gap:10px}
+
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+@media(max-width:960px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.kpis{grid-template-columns:1fr}}
+.kpi{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px}
+.kpi-label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:6px}
+.kpi-val{font-size:24px;font-weight:680;font-family:var(--mono);letter-spacing:-.02em;display:flex;align-items:baseline;gap:8px}
+.kpi-val small{font-size:12px;font-weight:500;color:var(--muted)}
+.kpi-sub{margin-top:6px;font-size:12px;color:var(--muted);display:flex;gap:10px;flex-wrap:wrap}
+
+.section{background:var(--surface);border:1px solid var(--border);border-radius:14px;margin-bottom:18px;overflow:hidden}
+.sec-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.sec-head h2{margin:0;font-size:14px;font-weight:620;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+.sec-sub{font-size:12px;color:var(--muted)}
+.sec-body{padding:16px}
+
+.topo-wrap{width:100%;overflow-x:auto}
+#topo{width:100%;height:330px;display:block}
+.flow-line{stroke-dasharray:8 6;animation:dash 1.2s linear infinite}
+.flow-prep{stroke-dasharray:4 6;animation:dash 2.4s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-28}}
+.cluster-node{cursor:grab;user-select:none}
+.cluster-node.dragging{cursor:grabbing}
+.cluster-node.dragging rect.cbox{stroke:var(--accent);stroke-width:2.2;filter:drop-shadow(0 8px 22px rgba(56,189,248,.28))}
+.cluster-node:hover rect.cbox{stroke:var(--accent)}
+
+.apps-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:14px}
+@media(max-width:560px){.apps-grid{grid-template-columns:1fr}}
+.why-bar{padding:8px 11px;border-radius:8px;font-size:12px;line-height:1.4;background:rgba(56,189,248,.08);border:1px solid rgba(56,189,248,.28);color:#bae6fd}
+.why-bar.warn{background:rgba(251,191,36,.08);border-color:rgba(251,191,36,.3);color:#fde68a}
+.why-bar.err{background:rgba(251,113,133,.1);border-color:rgba(251,113,133,.35);color:#fecdd3}
+.why-bar strong{color:var(--text)}
+.app-card{background:var(--surface-2);border:1px solid var(--border);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.app-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.app-name{font-family:var(--mono);font-size:14px;font-weight:650;color:var(--text)}
+.badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:5px}
+.badge{font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--muted);font-family:var(--mono)}
+.badge.redis{color:#fca5a5;border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.08)}
+.badge.rabbit{color:#fdba74;border-color:rgba(251,146,60,.35);background:rgba(251,146,60,.08)}
+.badge.ok{color:var(--green);border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.09)}
+.badge.flow{color:var(--accent);border-color:rgba(56,189,248,.4);background:rgba(56,189,248,.12)}
+.badge.warn{color:var(--amber);border-color:rgba(251,191,36,.4);background:rgba(251,191,36,.1)}
+.badge.err{color:var(--rose);border-color:rgba(251,113,133,.4);background:rgba(251,113,133,.12)}
+.badge.gpu{color:var(--violet);border-color:rgba(167,139,250,.4);background:rgba(167,139,250,.1)}
+
+.app-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.am{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px 9px}
+.am-k{font-size:10px;text-transform:uppercase;letter-spacing:.05em;color:var(--dim)}
+.am-v{font-family:var(--mono);font-size:14px;font-weight:620;margin-top:2px}
+.spark-box{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.spark-head{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--muted);margin-bottom:4px}
+.legend{display:flex;gap:10px;font-size:11px}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:middle}
+
+table{width:100%;border-collapse:collapse;font-size:12px;font-family:var(--mono)}
+th{text-align:left;font-weight:500;color:var(--dim);font-size:10px;text-transform:uppercase;letter-spacing:.05em;padding:5px 6px;border-bottom:1px solid var(--border)}
+td{padding:6px;border-bottom:1px solid rgba(30,44,71,.55);vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.num{text-align:right}
+.chip{display:inline-block;padding:1px 6px;border-radius:5px;background:var(--surface);border:1px solid var(--border);font-size:10px;color:var(--muted);margin:1px 2px 1px 0}
+
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.nodes-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));gap:12px}
+.node-card{background:var(--surface-2);border:1px solid var(--border);border-radius:11px;padding:13px 14px;display:flex;flex-direction:column;gap:10px}
+.node-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.node-name{font-family:var(--mono);font-weight:650;font-size:13px}
+.node-cluster{font-size:11px;color:var(--muted);margin-top:2px}
+.bar-row{display:flex;flex-direction:column;gap:4px}
+.bar-lbl{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-family:var(--mono)}
+.bar{height:6px;border-radius:999px;background:#0c1220;overflow:hidden;border:1px solid rgba(255,255,255,.04)}
+.bar>span{display:block;height:100%;border-radius:999px;transition:width .35s ease}
+.gpu-slots{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}
+.gpu-slot{flex:1;min-width:26px;height:10px;border-radius:4px;border:1px solid rgba(167,139,250,.4);background:rgba(167,139,250,.12)}
+.gpu-slot.used{background:linear-gradient(90deg,#8b5cf6,#a78bfa);box-shadow:0 0 8px rgba(167,139,250,.4)}
+.empty{padding:30px;text-align:center;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round">
+          <circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="16" r="2.5"/><circle cx="12" cy="6" r="2.5"/>
+          <path d="M8 16.5L11 8.2M13.2 8.1L16.7 13.8M8.5 17.7L15.5 16.4"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Constellation</h1>
+        <span>Multi-cluster queue overflow &amp; GPU inventory</span>
+      </div>
+    </div>
+    <div class="controls">
+      <span class="pill" id="connPill"><span class="dot" id="connDot"></span><span id="connText">Connecting…</span></span>
+      <span class="pill" id="roundPill">round —</span>
+      <button class="btn" id="pauseBtn">Pause</button>
+      <button class="btn" id="refreshBtn">Refresh</button>
+    </div>
+  </header>
+
+  <div class="banner" id="errBanner"><span id="errText"></span><button class="btn" id="retryBtn">Retry</button></div>
+
+  <div class="kpis" id="kpis"></div>
+
+  <div class="section">
+    <div class="sec-head">
+      <h2>Live Cluster Topology</h2>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="sec-sub" id="topoSub">Drag clusters to rearrange · click to filter nodes</span>
+        <button class="btn" id="resetLayoutBtn" style="display:none">Reset layout</button>
+      </div>
+    </div>
+    <div class="sec-body topo-wrap">
+      <svg id="topo" viewBox="0 0 1100 330" preserveAspectRatio="xMidYMid meet"></svg>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head">
+      <h2>Applications &amp; Queue Flows</h2>
+      <span class="sec-sub" id="appsSub">Redis Streams &amp; RabbitMQ</span>
+    </div>
+    <div class="sec-body">
+      <div class="apps-grid" id="appsGrid"></div>
+    </div>
+  </div>
+
+  <div class="section">
+    <div class="sec-head">
+      <h2>Clusters, Nodes &amp; GPUs</h2>
+      <div class="tabs" id="clusterTabs"></div>
+    </div>
+    <div class="sec-body">
+      <div class="nodes-grid" id="nodesGrid"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const LAYOUT_KEY = 'constellation.topo.positions.v1';
+function loadPositions() {
+  try { return JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {}; } catch { return {}; }
+}
+function savePositions(p) {
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(p)); } catch {}
+}
+const state = { data: null, paused: false, selectedCluster: 'all', timer: null, positions: loadPositions(), drag: null };
+
+const fmtRate = v => {
+  if (!v || Math.abs(v) < 0.005) return '0';
+  if (v < 10) return v.toFixed(2);
+  if (v < 100) return v.toFixed(1);
+  return Math.round(v).toLocaleString();
+};
+const fmtGiB = b => (b / (1024 ** 3)).toFixed(1) + ' GiB';
+const fmtSLO = ms => {
+  if (!ms) return '';
+  if (ms >= 60000) return (ms / 60000).toFixed(ms % 60000 ? 1 : 0) + 'm SLO';
+  if (ms >= 1000) return (ms / 1000).toFixed(ms % 1000 ? 1 : 0) + 's SLO';
+  return Math.round(ms) + 'ms SLO';
+};
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function clusterGPU(c) {
+  if (c.nodeList && c.nodeList.length) {
+    let free = 0, all = 0;
+    c.nodeList.forEach(n => {
+      if (n.ready && n.gpu) { free += n.gpu[0] || 0; all += n.gpu[1] || 0; }
+    });
+    if (all > 0) return [free, all];
+  }
+  return c.gpu || [0, 0];
+}
+
+function clusterAvgLoad(c, key, onlyGPU) {
+  const list = (c.nodeList || []).filter(n => n.ready && typeof n[key] === 'number' && (!onlyGPU || (n.gpu && n.gpu[1] > 0)));
+  if (!list.length) return null;
+  return list.reduce((s, n) => s + n[key], 0) / list.length;
+}
+
+function renderKPIs(d) {
+  const clusters = d.clusters || [];
+  const online = clusters.filter(c => !c.silent).length;
+  const readyNodes = clusters.reduce((s, c) => s + (c.nodeList ? c.nodeList.filter(n => n.ready).length : (c.nodes || 0)), 0);
+  const totalNodes = clusters.reduce((s, c) => s + (c.nodeList ? c.nodeList.length : (c.nodes || 0)), 0);
+  const offlineNodes = Math.max(0, totalNodes - readyNodes);
+  const cpuFree = clusters.reduce((s, c) => s + (c.cpu ? c.cpu[0] : 0), 0);
+  const cpuAll = clusters.reduce((s, c) => s + (c.cpu ? c.cpu[1] : 0), 0);
+  const memFree = clusters.reduce((s, c) => s + (c.memory ? c.memory[0] : 0), 0);
+  const memAll = clusters.reduce((s, c) => s + (c.memory ? c.memory[1] : 0), 0);
+  const gpuFree = clusters.reduce((s, c) => s + clusterGPU(c)[0], 0);
+  const gpuAll = clusters.reduce((s, c) => s + clusterGPU(c)[1], 0);
+  const gpuUsed = Math.max(0, gpuAll - gpuFree);
+  const gpuPct = gpuAll > 0 ? Math.round((gpuUsed / gpuAll) * 100) : 0;
+  const apps = d.apps || [];
+  const inc = apps.reduce((s, a) => s + (a.incoming || 0), 0);
+  const done = apps.reduce((s, a) => s + (a.places || []).reduce((x, p) => x + (p.done || 0), 0), 0);
+  const sent = apps.reduce((s, a) => s + (a.places || []).reduce((x, p) => x + (p.cluster !== a.home ? (p.sent || 0) : 0), 0), 0);
+  const waiting = apps.reduce((s, a) => s + (a.places || []).reduce((x, p) => x + (p.waiting || 0), 0), 0);
+  const unplaced = apps.reduce((s, a) => s + (a.unplaced || 0), 0);
+  const activeFlows = apps.reduce((s, a) => s + (a.places || []).filter(p => p.cluster !== a.home && p.sent > 0).length, 0);
+
+  document.getElementById('kpis').innerHTML = `
+    <div class="kpi">
+      <div class="kpi-label">Clusters &amp; Nodes</div>
+      <div class="kpi-val">${online}<small>/ ${clusters.length} online</small></div>
+      <div class="kpi-sub"><span>${readyNodes} ready node${readyNodes === 1 ? '' : 's'}${offlineNodes > 0 ? ` (${offlineNodes} offline)` : ''}</span><span>${apps.length} app${apps.length === 1 ? '' : 's'}</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Available Compute &amp; GPUs</div>
+      <div class="kpi-val">${cpuFree.toFixed(1)}<small>/ ${cpuAll.toFixed(0)} cores free</small></div>
+      <div class="kpi-sub"><span>RAM req ${fmtGiB(memAll - memFree)} / ${fmtGiB(memAll)}</span>${gpuAll > 0 ? `<span style="color:${gpuFree === 0 ? 'var(--amber)' : 'var(--violet)'}">GPU ${gpuUsed}/${gpuAll} alloc (${gpuFree} free)</span>` : '<span>No GPUs</span>'}</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Total Throughput</div>
+      <div class="kpi-val">${fmtRate(inc)}<small>msg/s in</small></div>
+      <div class="kpi-sub"><span>Completed ${fmtRate(done)}/s</span><span>Backlog ${waiting.toLocaleString()}</span></div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Cross-Cluster Overflow</div>
+      <div class="kpi-val" style="color:${sent > 0 ? 'var(--accent)' : 'var(--text)'}">${fmtRate(sent)}<small>msg/s sent</small></div>
+      <div class="kpi-sub"><span>${activeFlows} active route${activeFlows === 1 ? '' : 's'}</span>${unplaced > 0 ? `<span style="color:var(--rose)">Unplaced ${fmtRate(unplaced)}/s</span>` : '<span style="color:var(--green)">All demand placed</span>'}</div>
+    </div>`;
+}
+
+function rectAnchor(from, to, w, h, pad) {
+  const dx = to.x - from.x, dy = to.y - from.y;
+  if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return { x: from.x, y: from.y };
+  const hw = w / 2 + pad, hh = h / 2 + pad;
+  const sx = Math.abs(dx) > 0.001 ? hw / Math.abs(dx) : 1e9;
+  const sy = Math.abs(dy) > 0.001 ? hh / Math.abs(dy) : 1e9;
+  const t = Math.min(sx, sy);
+  return { x: from.x + dx * t, y: from.y + dy * t };
+}
+
+function pointNearSegment(p, a, b, margin) {
+  const vx = b.x - a.x, vy = b.y - a.y;
+  const len2 = vx * vx + vy * vy;
+  if (len2 < 1) return false;
+  const t = Math.max(0.1, Math.min(0.9, ((p.x - a.x) * vx + (p.y - a.y) * vy) / len2));
+  const px = a.x + t * vx, py = a.y + t * vy;
+  return Math.hypot(p.x - px, p.y - py) < margin;
+}
+
+function svgPoint(svg, clientX, clientY) {
+  const pt = svg.createSVGPoint();
+  pt.x = clientX; pt.y = clientY;
+  const m = svg.getScreenCTM();
+  return m ? pt.matrixTransform(m.inverse()) : { x: 0, y: 0 };
+}
+
+function renderTopology(d) {
+  const svg = document.getElementById('topo');
+  const clusters = d.clusters || [];
+  if (!clusters.length) {
+    svg.innerHTML = `<text x="550" y="150" text-anchor="middle" fill="#8797b3" font-size="14">No clusters connected to hub yet</text>`;
+    return;
+  }
+  const W = 1100, H = 330, boxW = 248, boxH = 148;
+  const clampX = x => Math.max(boxW / 2 + 10, Math.min(W - boxW / 2 - 10, x));
+  const clampY = y => Math.max(boxH / 2 + 10, Math.min(H - boxH / 2 - 10, y));
+  const pos = {};
+  let hasCustom = false;
+  clusters.forEach((c, i) => {
+    const saved = state.positions[c.name];
+    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+      pos[c.name] = { x: clampX(saved.x), y: clampY(saved.y) };
+      hasCustom = true;
+    } else {
+      const padX = boxW / 2 + 24;
+      const x = clusters.length === 1 ? W / 2 : padX + ((W - 2 * padX) * i) / (clusters.length - 1);
+      const y = clusters.length >= 3 ? 212 : 172;
+      pos[c.name] = { x, y };
+    }
+  });
+  const resetBtn = document.getElementById('resetLayoutBtn');
+  if (resetBtn) resetBtn.style.display = hasCustom ? 'inline-block' : 'none';
+
+  // Aggregate flows between cluster pairs
+  const pairFlow = {};
+  (d.apps || []).forEach(a => {
+    (a.places || []).forEach(p => {
+      if (p.cluster === a.home) return;
+      const key = a.home + '->' + p.cluster;
+      if (!pairFlow[key]) pairFlow[key] = { from: a.home, to: p.cluster, sent: 0, ready: false, apps: [] };
+      pairFlow[key].sent += p.sent || 0;
+      if (p.ready) pairFlow[key].ready = true;
+      if (p.sent > 0 || p.ready) pairFlow[key].apps.push(a.app.split('/').pop());
+    });
+  });
+
+  // Compute smart Bezier curve between two arbitrary cluster positions, arching around obstacles
+  const curveFor = (fromName, toName, bendSign) => {
+    const a = pos[fromName], b = pos[toName];
+    const blocked = clusters.some(c => c.name !== fromName && c.name !== toName && pointNearSegment(pos[c.name], a, b, 92));
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    // Perpendicular unit vector (pointing upward by default when horizontal)
+    let nx = -dy / dist, ny = dx / dist;
+    if (ny > 0) { nx = -nx; ny = -ny; }
+    const arch = blocked ? 145 : (bendSign * 38);
+    const midX = (a.x + b.x) / 2, midY = (a.y + b.y) / 2;
+    const cx = Math.max(60, Math.min(W - 60, midX + nx * arch));
+    const cy = Math.max(18, Math.min(H - 18, midY + ny * arch));
+    const s = rectAnchor(a, { x: cx, y: cy }, boxW, boxH, 4);
+    const e = rectAnchor(b, { x: cx, y: cy }, boxW, boxH, 8);
+    const lx = (s.x + 2 * cx + e.x) / 4;
+    const ly = (s.y + 2 * cy + e.y) / 4;
+    return { s, e, cx, cy, lx, ly };
+  };
+
+  let defs = `
+    <defs>
+      <marker id="arr-flow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+      </marker>
+      <marker id="arr-prep" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+        <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+      </marker>
+    </defs>`;
+  let edgePaths = '';
+  let edgeLabels = '';
+
+  const seenUndir = new Set();
+  clusters.forEach(c => {
+    const rt = c.roundTripMs || {};
+    Object.keys(rt).forEach(other => {
+      if (!pos[other] || other === c.name) return;
+      const ukey = [c.name, other].sort().join('--');
+      if (seenUndir.has(ukey)) return;
+      seenUndir.add(ukey);
+      const f1 = pairFlow[c.name + '->' + other];
+      const f2 = pairFlow[other + '->' + c.name];
+      const hasFlow = (f1 && (f1.sent > 0 || f1.ready)) || (f2 && (f2.sent > 0 || f2.ready));
+      if (!hasFlow) {
+        const g = curveFor(c.name, other, 0);
+        edgePaths += `<path d="M ${g.s.x.toFixed(1)} ${g.s.y.toFixed(1)} Q ${g.cx.toFixed(1)} ${g.cy.toFixed(1)} ${g.e.x.toFixed(1)} ${g.e.y.toFixed(1)}" fill="none" stroke="#233354" stroke-width="1.5" stroke-dasharray="4 4"/>`;
+        edgeLabels += `<rect x="${(g.lx - 30).toFixed(1)}" y="${(g.ly - 10).toFixed(1)}" width="60" height="20" rx="10" fill="#101726" stroke="#233354" style="pointer-events:none"/>`;
+        edgeLabels += `<text x="${g.lx.toFixed(1)}" y="${(g.ly + 3.5).toFixed(1)}" text-anchor="middle" fill="#8797b3" font-family="monospace" font-size="11" style="pointer-events:none">${Math.round(rt[other])} ms</text>`;
+      }
+    });
+  });
+
+  Object.values(pairFlow).forEach(f => {
+    if (f.sent <= 0 && !f.ready) return;
+    if (!pos[f.from] || !pos[f.to]) return;
+    const reverseExists = pairFlow[f.to + '->' + f.from] && (pairFlow[f.to + '->' + f.from].sent > 0 || pairFlow[f.to + '->' + f.from].ready);
+    const bendSign = reverseExists ? (f.from < f.to ? 1 : -1) : 1;
+    const g = curveFor(f.from, f.to, bendSign);
+    const active = f.sent > 0;
+    const color = active ? '#38bdf8' : '#fbbf24';
+    const cls = active ? 'flow-line' : 'flow-prep';
+    const marker = active ? 'url(#arr-flow)' : 'url(#arr-prep)';
+    const rtt = ((clusters.find(c => c.name === f.from)?.roundTripMs) || {})[f.to];
+    const label = active ? `${fmtRate(f.sent)} msg/s${rtt ? ' · ' + Math.round(rtt) + ' ms' : ''}` : `pre-warming${rtt ? ' · ' + Math.round(rtt) + ' ms' : ''}`;
+    const lw = Math.max(106, label.length * 7.1 + 18);
+    edgePaths += `<path d="M ${g.s.x.toFixed(1)} ${g.s.y.toFixed(1)} Q ${g.cx.toFixed(1)} ${g.cy.toFixed(1)} ${g.e.x.toFixed(1)} ${g.e.y.toFixed(1)}" fill="none" stroke="${color}" stroke-width="${active ? 2.6 : 1.8}" class="${cls}" marker-end="${marker}"/>`;
+    edgeLabels += `<rect x="${(g.lx - lw / 2).toFixed(1)}" y="${(g.ly - 11).toFixed(1)}" width="${lw}" height="22" rx="11" fill="#0d172a" stroke="${color}" stroke-opacity=".8" style="pointer-events:none"/>`;
+    edgeLabels += `<text x="${g.lx.toFixed(1)}" y="${(g.ly + 3.5).toFixed(1)}" text-anchor="middle" fill="${color}" font-family="monospace" font-size="11" font-weight="600" style="pointer-events:none">${esc(label)}</text>`;
+  });
+
+  // Draw cluster boxes (dragged box last so it floats on top)
+  const ordered = state.drag ? [...clusters.filter(c => c.name !== state.drag.name), ...clusters.filter(c => c.name === state.drag.name)] : clusters;
+  let boxes = '';
+  ordered.forEach(c => {
+    const p = pos[c.name];
+    const x = p.x - boxW / 2, y = p.y - boxH / 2;
+    const sel = state.selectedCluster === c.name;
+    const isDragging = state.drag && state.drag.name === c.name;
+    const [gFree, gAll] = clusterGPU(c);
+    const gAlloc = Math.max(0, gAll - gFree);
+    const gpuNoFree = gAll > 0 && gFree === 0;
+    const cpuLoad = clusterAvgLoad(c, 'cpuLoadPct', false);
+    const memLoad = clusterAvgLoad(c, 'memLoadPct', false);
+    const gpuLoad = clusterAvgLoad(c, 'gpuLoadPct', true);
+    const stroke = sel || isDragging ? '#38bdf8' : (c.silent ? '#fb7185' : (gpuNoFree ? '#f59e0b' : '#2a3d61'));
+    const dot = c.silent ? '#fb7185' : '#34d399';
+    const cpuReqPct = c.cpu && c.cpu[1] > 0 ? Math.min(100, Math.max(0, (1 - c.cpu[0] / c.cpu[1]) * 100)) : 0;
+    const memReqPct = c.memory && c.memory[1] > 0 ? Math.min(100, Math.max(0, (1 - c.memory[0] / c.memory[1]) * 100)) : 0;
+    const cpuBarPct = cpuLoad !== null ? cpuLoad : cpuReqPct;
+    const memBarPct = memLoad !== null ? memLoad : memReqPct;
+    const cpuRight = cpuLoad !== null ? `load ${Math.round(cpuLoad)}%` : `req ${Math.round(cpuReqPct)}%`;
+    const memRight = memLoad !== null ? `load ${Math.round(memLoad)}%` : `req ${Math.round(memReqPct)}%`;
+    const readyN = c.nodeList ? c.nodeList.filter(n => n.ready).length : (c.nodes || 0);
+    const totalN = c.nodeList ? c.nodeList.length : readyN;
+    const nodeLbl = totalN > readyN ? `${readyN}/${totalN} ready` : `${readyN} node${readyN === 1 ? '' : 's'}`;
+    const barW = boxW - 32;
+    const gpuColor = gpuNoFree ? '#fbbf24' : '#a78bfa';
+    const gpuBarPct = gpuLoad !== null ? gpuLoad : (gAll > 0 ? (gAlloc / gAll) * 100 : 0);
+    const gpuRight = gpuLoad !== null ? `load ${Math.round(gpuLoad)}%` : `${gFree} free`;
+    const gpuRow = gAll > 0 ? `
+        <text x="${(x + 16).toFixed(1)}" y="${(y + 106).toFixed(1)}" fill="${gpuColor}" font-family="monospace" font-size="11" font-weight="600">GPU ${gAlloc}/${gAll} alloc</text>
+        <text x="${(x + boxW - 16).toFixed(1)}" y="${(y + 106).toFixed(1)}" text-anchor="end" fill="${gpuLoad !== null && gpuLoad >= 75 ? '#34d399' : gpuColor}" font-family="monospace" font-size="11" font-weight="700">${gpuRight}</text>
+        <rect x="${(x + 16).toFixed(1)}" y="${(y + 112).toFixed(1)}" width="${barW}" height="6" rx="3" fill="#0b111e"/>
+        <rect x="${(x + 16).toFixed(1)}" y="${(y + 112).toFixed(1)}" width="${(barW * gpuBarPct / 100).toFixed(1)}" height="6" rx="3" fill="${gpuLoad !== null ? '#a78bfa' : gpuColor}"/>` : `
+        <text x="${(x + 16).toFixed(1)}" y="${(y + 112).toFixed(1)}" fill="#5a6a87" font-family="monospace" font-size="11">GPU: none (CPU cluster)</text>`;
+    boxes += `
+      <g class="cluster-node${isDragging ? ' dragging' : ''}" data-cluster="${esc(c.name)}">
+        <rect class="cbox" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${boxW}" height="${boxH}" rx="12" fill="#131c2e" stroke="${stroke}" stroke-width="${sel || isDragging || gpuNoFree ? 2 : 1.3}"/>
+        <circle cx="${(x + 18).toFixed(1)}" cy="${(y + 22).toFixed(1)}" r="4.5" fill="${dot}"/>
+        <text x="${(x + 30).toFixed(1)}" y="${(y + 26).toFixed(1)}" fill="#e6edf8" font-family="monospace" font-size="14" font-weight="700">${esc(c.name)}</text>
+        <text x="${(x + boxW - 14).toFixed(1)}" y="${(y + 25).toFixed(1)}" text-anchor="end" fill="#8797b3" font-family="monospace" font-size="11">${nodeLbl}</text>
+        <text x="${(x + 16).toFixed(1)}" y="${(y + 49).toFixed(1)}" fill="#8797b3" font-family="monospace" font-size="11">CPU ${c.cpu ? (c.cpu[1] - c.cpu[0]).toFixed(1) + '/' + c.cpu[1].toFixed(0) + 'c req' : '—'}</text>
+        <text x="${(x + boxW - 16).toFixed(1)}" y="${(y + 49).toFixed(1)}" text-anchor="end" fill="#38bdf8" font-family="monospace" font-size="11">${cpuRight}</text>
+        <rect x="${(x + 16).toFixed(1)}" y="${(y + 55).toFixed(1)}" width="${barW}" height="5" rx="2.5" fill="#0b111e"/>
+        <rect x="${(x + 16).toFixed(1)}" y="${(y + 55).toFixed(1)}" width="${(barW * cpuBarPct / 100).toFixed(1)}" height="5" rx="2.5" fill="#38bdf8"/>
+        <text x="${(x + 16).toFixed(1)}" y="${(y + 77).toFixed(1)}" fill="#8797b3" font-family="monospace" font-size="11">RAM ${c.memory ? fmtGiB(c.memory[1] - c.memory[0]) + '/' + fmtGiB(c.memory[1]) : '—'}</text>
+        <text x="${(x + boxW - 16).toFixed(1)}" y="${(y + 77).toFixed(1)}" text-anchor="end" fill="#34d399" font-family="monospace" font-size="11">${memRight}</text>
+        <rect x="${(x + 16).toFixed(1)}" y="${(y + 83).toFixed(1)}" width="${barW}" height="5" rx="2.5" fill="#0b111e"/>
+        <rect x="${(x + 16).toFixed(1)}" y="${(y + 83).toFixed(1)}" width="${(barW * memBarPct / 100).toFixed(1)}" height="5" rx="2.5" fill="#34d399"/>
+        ${gpuRow}
+        <text x="${(x + 16).toFixed(1)}" y="${(y + 136).toFixed(1)}" fill="#5a6a87" font-family="monospace" font-size="10">${c.takesWork ? 'Accepts overflow' : 'Home only'}</text>
+        <text x="${(x + boxW - 14).toFixed(1)}" y="${(y + 136).toFixed(1)}" text-anchor="end" fill="#5a6a87" font-family="monospace" font-size="10">${Math.round(c.secondsSinceReport)}s ago</text>
+      </g>`;
+  });
+  svg.innerHTML = defs + edgePaths + boxes + edgeLabels;
+  svg.querySelectorAll('.cluster-node').forEach(el => {
+    el.addEventListener('pointerdown', ev => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      const name = el.getAttribute('data-cluster');
+      const pt = svgPoint(svg, ev.clientX, ev.clientY);
+      const cur = pos[name];
+      state.drag = { name, ox: cur.x - pt.x, oy: cur.y - pt.y, startX: ev.clientX, startY: ev.clientY, moved: false };
+      renderTopology(state.data);
+    });
+  });
+}
+
+window.addEventListener('pointermove', ev => {
+  if (!state.drag || !state.data) return;
+  const svg = document.getElementById('topo');
+  const dist = Math.hypot(ev.clientX - state.drag.startX, ev.clientY - state.drag.startY);
+  if (dist > 4) state.drag.moved = true;
+  if (!state.drag.moved) return;
+  const pt = svgPoint(svg, ev.clientX, ev.clientY);
+  state.positions[state.drag.name] = {
+    x: Math.max(134, Math.min(966, pt.x + state.drag.ox)),
+    y: Math.max(84, Math.min(246, pt.y + state.drag.oy)),
+  };
+  renderTopology(state.data);
+});
+
+window.addEventListener('pointerup', () => {
+  if (!state.drag) return;
+  const finished = state.drag;
+  state.drag = null;
+  if (finished.moved) {
+    savePositions(state.positions);
+    renderTopology(state.data);
+  } else {
+    state.selectedCluster = state.selectedCluster === finished.name ? 'all' : finished.name;
+    renderAll();
+  }
+});
+
+function renderSparkline(appName, timeline) {
+  const pts = (timeline || []).map(t => (t.apps && t.apps[appName]) ? { at: t.at, ...t.apps[appName] } : null).filter(Boolean);
+  if (pts.length < 2) {
+    return `<div class="spark-box"><div class="spark-head"><span>Throughput history</span><span>Collecting rounds…</span></div></div>`;
+  }
+  const W = 400, H = 56;
+  const maxY = Math.max(1, ...pts.map(p => Math.max(p.incoming || 0, p.done || 0, p.sent || 0)));
+  const pathFor = key => pts.map((p, i) => {
+    const x = (i / (pts.length - 1)) * W;
+    const y = H - 4 - ((p[key] || 0) / maxY) * (H - 8);
+    return (i === 0 ? 'M' : 'L') + x.toFixed(1) + ' ' + y.toFixed(1);
+  }).join(' ');
+  const spanMin = Math.max(1, Math.round((pts[pts.length - 1].at - pts[0].at) / 60000));
+  return `
+    <div class="spark-box">
+      <div class="spark-head">
+        <span class="legend">
+          <span><i style="background:#e6edf8"></i>In</span>
+          <span><i style="background:#34d399"></i>Done</span>
+          <span><i style="background:#38bdf8"></i>Sent</span>
+        </span>
+        <span>peak ${fmtRate(maxY)}/s · ${spanMin}m</span>
+      </div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:54px;display:block">
+        <path d="${pathFor('incoming')}" fill="none" stroke="#e6edf8" stroke-opacity=".55" stroke-width="1.6"/>
+        <path d="${pathFor('done')}" fill="none" stroke="#34d399" stroke-width="1.8"/>
+        <path d="${pathFor('sent')}" fill="none" stroke="#38bdf8" stroke-width="2"/>
+      </svg>
+    </div>`;
+}
+
+function renderApps(d) {
+  const grid = document.getElementById('appsGrid');
+  let apps = d.apps || [];
+  if (state.selectedCluster !== 'all') {
+    apps = apps.filter(a => a.home === state.selectedCluster || (a.places || []).some(p => p.cluster === state.selectedCluster));
+  }
+  if (!apps.length) {
+    grid.innerHTML = `<div class="empty">No measured applications${state.selectedCluster !== 'all' ? ' in ' + esc(state.selectedCluster) : ''} yet.</div>`;
+    return;
+  }
+  grid.innerHTML = apps.map(a => {
+    const places = a.places || [];
+    const totalDone = places.reduce((s, p) => s + (p.done || 0), 0);
+    const totalCap = places.reduce((s, p) => s + (p.capacity || 0), 0);
+    const totalWait = places.reduce((s, p) => s + (p.waiting || 0), 0);
+    const totalSent = places.reduce((s, p) => s + (p.cluster !== a.home ? (p.sent || 0) : 0), 0);
+    const anyReady = places.some(p => p.ready);
+    const homePlace = places.find(p => p.cluster === a.home);
+    const helpers = places.filter(p => p.cluster !== a.home && p.sent > 0).map(p => p.cluster);
+    const broker = (a.broker || 'redis').toLowerCase();
+    const brokerCls = broker === 'rabbitmq' ? 'rabbit' : 'redis';
+    let statusBadge = `<span class="badge ok">Local</span>`;
+    let whyBlock = '';
+    if (a.unplaced > 0) {
+      statusBadge = `<span class="badge err">Unplaced ${fmtRate(a.unplaced)}/s</span>`;
+      whyBlock = `<div class="why-bar err"><strong>Capacity short by ${fmtRate(a.unplaced)} msg/s:</strong> no connected cluster has enough room or low enough latency to take the remaining overflow.</div>`;
+    } else if (totalSent > 0 && homePlace) {
+      statusBadge = `<span class="badge flow">Overflowing ${fmtRate(totalSent)}/s</span>`;
+      const capStr = homePlace.capacity > 0 ? `${fmtRate(homePlace.capacity)}/s cap` : 'measuring';
+      let reason = '';
+      if (homePlace.mayAdd === 0 && homePlace.fits > 0) {
+        reason = `<strong>${esc(a.home)}</strong> reached its <strong>maxReplicas limit (${homePlace.workers}/${homePlace.workers})</strong> — cluster still has free CPU/RAM for ${homePlace.fits} more pod${homePlace.fits === 1 ? '' : 's'}, but the Consumer spec caps local workers.`;
+      } else if (homePlace.fits === 0) {
+        reason = `<strong>${esc(a.home)}</strong> has <strong>no free node room (0 fits)</strong> to schedule another worker pod.`;
+      } else {
+        reason = `<strong>${esc(a.home)}</strong> (${homePlace.workers} pod${homePlace.workers === 1 ? '' : 's'}, ${capStr}) cannot absorb <strong>${fmtRate(a.incoming)}/s</strong> locally yet.`;
+      }
+      whyBlock = `<div class="why-bar"><strong>Why overflowing to ${esc(helpers.join(', '))}:</strong> ${reason} Sending ${fmtRate(totalSent)}/s (${capStr} vs ${fmtRate(a.incoming)}/s in).</div>`;
+    } else if (anyReady) {
+      statusBadge = `<span class="badge warn">Pre-warming</span>`;
+      const prepClusters = places.filter(p => p.ready).map(p => p.cluster).join(', ');
+      whyBlock = `<div class="why-bar warn"><strong>Pre-warming ${esc(prepClusters)}:</strong> forecast expects up to ${fmtRate(a.expected)}/s soon; keeping a helper worker ready without shifting traffic yet.</div>`;
+    }
+
+    const rows = places.map(p => {
+      const isHome = p.cluster === a.home;
+      const nodes = (p.nodes || []).map(n => `<span class="chip">${esc(n)}</span>`).join('') || '<span style="color:var(--dim)">—</span>';
+      const sentCell = isHome ? '<span style="color:var(--dim)">home</span>' : (p.sent > 0 ? `<span style="color:var(--accent)">${fmtRate(p.sent)}/s</span>` : (p.ready ? '<span style="color:var(--amber)">ready</span>' : '0'));
+      return `<tr>
+        <td>${esc(p.cluster)}${isHome ? ' <span class="chip">home</span>' : ''}</td>
+        <td class="num">${p.workers}</td>
+        <td>${nodes}</td>
+        <td class="num">${fmtRate(p.done)}/s</td>
+        <td class="num">${p.capacity > 0 ? fmtRate(p.capacity) + '/s' : '—'}</td>
+        <td class="num">${p.waiting.toLocaleString()}</td>
+        <td class="num">${sentCell}</td>
+      </tr>${p.problem ? `<tr><td colspan="7" style="color:var(--rose);font-size:11px">⚠ ${esc(p.problem)}</td></tr>` : ''}`;
+    }).join('');
+
+    return `
+      <div class="app-card">
+        <div class="app-top">
+          <div>
+            <div class="app-name">${esc(a.app)}</div>
+            <div class="badges">
+              <span class="badge ${brokerCls}">${broker === 'rabbitmq' ? 'RabbitMQ' : 'Redis Streams'}</span>
+              <span class="badge">home: ${esc(a.home)}</span>
+              ${a.sloMs ? `<span class="badge">${fmtSLO(a.sloMs)}</span>` : ''}
+              ${a.expected > 0 ? `<span class="badge warn">forecast ${fmtRate(a.expected)}/s</span>` : ''}
+            </div>
+          </div>
+          <div>${statusBadge}</div>
+        </div>
+        ${whyBlock}
+        <div class="app-metrics">
+          <div class="am"><div class="am-k">Incoming</div><div class="am-v">${fmtRate(a.incoming)}/s</div></div>
+          <div class="am"><div class="am-k">Completed</div><div class="am-v" style="color:var(--green)">${fmtRate(totalDone)}/s</div></div>
+          <div class="am"><div class="am-k">Capacity</div><div class="am-v">${totalCap > 0 ? fmtRate(totalCap) + '/s' : '—'}</div></div>
+          <div class="am"><div class="am-k">Waiting</div><div class="am-v" style="color:${totalWait > 0 ? 'var(--amber)' : 'var(--text)'}">${totalWait.toLocaleString()}</div></div>
+        </div>
+        ${renderSparkline(a.app, d.timeline)}
+        <table>
+          <thead><tr><th>Cluster</th><th class="num">Pods</th><th>Nodes</th><th class="num">Done</th><th class="num">Can Do</th><th class="num">Wait</th><th class="num">Flow</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+  }).join('');
+}
+
+function renderNodes(d) {
+  const clusters = d.clusters || [];
+  const tabs = document.getElementById('clusterTabs');
+  const allBtn = `<button class="btn ${state.selectedCluster === 'all' ? 'active' : ''}" data-c="all">All (${clusters.length})</button>`;
+  tabs.innerHTML = allBtn + clusters.map(c => `<button class="btn ${state.selectedCluster === c.name ? 'active' : ''}" data-c="${esc(c.name)}">${esc(c.name)}</button>`).join('');
+  tabs.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    state.selectedCluster = b.getAttribute('data-c');
+    renderAll();
+  }));
+
+  // Map (cluster, nodeName) -> worker badges
+  const workersByNode = {};
+  (d.apps || []).forEach(a => {
+    (a.places || []).forEach(p => {
+      (p.nodes || []).forEach(n => {
+        const k = p.cluster + '/' + n;
+        if (!workersByNode[k]) workersByNode[k] = {};
+        const short = a.app.split('/').pop();
+        workersByNode[k][short] = (workersByNode[k][short] || 0) + 1;
+      });
+    });
+  });
+
+  const grid = document.getElementById('nodesGrid');
+  const shown = state.selectedCluster === 'all' ? clusters : clusters.filter(c => c.name === state.selectedCluster);
+  const cards = [];
+  shown.forEach(c => {
+    const list = c.nodeList || [];
+    if (!list.length) {
+      cards.push(`<div class="node-card"><div class="node-top"><div><div class="node-name">${esc(c.name)}</div><div class="node-cluster">${c.nodes} schedulable node(s) — node details unavailable</div></div></div></div>`);
+      return;
+    }
+    list.forEach(n => {
+      const cpuAll = n.cpu ? n.cpu[1] : 0, cpuFree = n.cpu ? n.cpu[0] : 0;
+      const cpuUsed = cpuAll > 0 ? Math.min(100, Math.max(0, ((cpuAll - cpuFree) / cpuAll) * 100)) : 0;
+      const memAll = n.memory ? n.memory[1] : 0, memFree = n.memory ? n.memory[0] : 0;
+      const memUsed = memAll > 0 ? Math.min(100, Math.max(0, ((memAll - memFree) / memAll) * 100)) : 0;
+      const gAll = n.gpu ? n.gpu[1] : 0, gFree = n.gpu ? n.gpu[0] : 0, gUsed = Math.max(0, gAll - gFree);
+      const wMap = workersByNode[c.name + '/' + n.name] || {};
+      const wChips = Object.entries(wMap).map(([app, cnt]) => `<span class="badge flow">${esc(app)} ×${cnt}</span>`).join('');
+      let gpuBlock = '';
+      if (gAll > 0) {
+        const slots = Array.from({ length: Math.min(gAll, 8) }, (_, i) => `<span class="gpu-slot ${i < gUsed ? 'used' : ''}"></span>`).join('');
+        const liveGpu = typeof n.gpuLoadPct === 'number' ? n.gpuLoadPct : null;
+        gpuBlock = `
+          <div class="bar-row">
+            <div class="bar-lbl"><span style="color:var(--violet)">GPU${n.gpuModel ? ' · ' + esc(n.gpuModel) : ''}</span><span style="color:${gFree === 0 ? 'var(--amber)' : 'var(--violet)'}">${gUsed}/${gAll} alloc (${gFree} free)</span></div>
+            <div class="gpu-slots">${slots}</div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-lbl"><span>GPU live load</span><span style="color:${liveGpu !== null ? 'var(--violet)' : 'var(--dim)'}">${liveGpu !== null ? liveGpu.toFixed(0) + '%' : '—'}</span></div>
+            <div class="bar"><span style="width:${liveGpu !== null ? liveGpu.toFixed(1) : 0}%;background:#a78bfa"></span></div>
+          </div>`;
+      }
+      const liveCpu = typeof n.cpuLoadPct === 'number' ? n.cpuLoadPct : null;
+      const liveMem = typeof n.memLoadPct === 'number' ? n.memLoadPct : null;
+      const statusBadge = !n.ready ? `<span class="badge err">NotReady</span>` : (!n.schedulable ? `<span class="badge warn">Tainted</span>` : `<span class="badge ok">Ready</span>`);
+      cards.push(`
+        <div class="node-card">
+          <div class="node-top">
+            <div>
+              <div class="node-name">${esc(n.name)}</div>
+              <div class="node-cluster">${esc(c.name)}${n.arch ? ' · ' + esc(n.arch) : ''}${n.pods ? ' · ' + n.pods[0] + ' pods' : ''}</div>
+            </div>
+            ${statusBadge}
+          </div>
+          ${gpuBlock}
+          <div class="bar-row">
+            <div class="bar-lbl"><span>CPU req ${(cpuAll - cpuFree).toFixed(1)}/${cpuAll.toFixed(0)}c</span><span style="color:${liveCpu !== null ? '#38bdf8' : 'var(--muted)'}">${liveCpu !== null ? 'load ' + liveCpu.toFixed(0) + '%' : Math.round(cpuUsed) + '% req'}</span></div>
+            <div class="bar"><span style="width:${(liveCpu !== null ? liveCpu : cpuUsed).toFixed(1)}%;background:#38bdf8"></span></div>
+          </div>
+          <div class="bar-row">
+            <div class="bar-lbl"><span>RAM req ${fmtGiB(memAll - memFree)}/${fmtGiB(memAll)}</span><span style="color:${liveMem !== null ? '#34d399' : 'var(--muted)'}">${liveMem !== null ? 'load ' + liveMem.toFixed(0) + '%' : Math.round(memUsed) + '% req'}</span></div>
+            <div class="bar"><span style="width:${(liveMem !== null ? liveMem : memUsed).toFixed(1)}%;background:#34d399"></span></div>
+          </div>
+          ${wChips ? `<div class="badges">${wChips}</div>` : ''}
+        </div>`);
+    });
+  });
+  grid.innerHTML = cards.length ? cards.join('') : `<div class="empty">No nodes reported yet.</div>`;
+}
+
+function renderAll() {
+  if (!state.data) return;
+  document.getElementById('roundPill').textContent = `round ${state.data.roundSeconds || '—'}s`;
+  renderKPIs(state.data);
+  renderTopology(state.data);
+  renderApps(state.data);
+  renderNodes(state.data);
+}
+
+async function poll() {
+  try {
+    const res = await fetch('/api/status', { cache: 'no-store' });
+    const body = await res.json();
+    if (!res.ok) throw new Error(body.error || 'HTTP ' + res.status);
+    state.data = body;
+    document.getElementById('errBanner').classList.remove('show');
+    document.getElementById('connDot').className = 'dot';
+    document.getElementById('connText').textContent = 'Live · ' + new Date().toLocaleTimeString();
+    renderAll();
+  } catch (e) {
+    document.getElementById('connDot').className = 'dot err';
+    document.getElementById('connText').textContent = 'Disconnected';
+    document.getElementById('errText').textContent = 'Hub status error: ' + e.message;
+    document.getElementById('errBanner').classList.add('show');
+  }
+}
+
+document.getElementById('pauseBtn').addEventListener('click', e => {
+  state.paused = !state.paused;
+  e.target.textContent = state.paused ? 'Resume' : 'Pause';
+  e.target.classList.toggle('active', state.paused);
+});
+document.getElementById('refreshBtn').addEventListener('click', poll);
+document.getElementById('retryBtn').addEventListener('click', poll);
+document.getElementById('resetLayoutBtn').addEventListener('click', () => {
+  state.positions = {};
+  savePositions({});
+  renderTopology(state.data);
+});
+
+poll();
+state.timer = setInterval(() => { if (!state.paused) poll(); }, 2000);
+</script>
+</body>
+</html>

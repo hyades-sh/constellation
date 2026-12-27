@@ -34,6 +34,7 @@ func (r Resources) Max(o Resources) Resources {
 type Node struct {
 	Name        string
 	Arch        string   // kubernetes.io/arch, e.g. amd64 or arm64
+	GPUModel    string   // nvidia.com/gpu.product label, if present
 	Ready       bool     // NodeReady condition is True
 	Schedulable bool     // not cordoned and no NoSchedule/NoExecute taint
 	Taints      []string // the NoSchedule/NoExecute taints, as key=value:Effect

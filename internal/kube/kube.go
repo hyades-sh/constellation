@@ -121,6 +121,7 @@ func node(n *corev1.Node) measure.Node {
 	out := measure.Node{
 		Name:        n.Name,
 		Arch:        n.Labels["kubernetes.io/arch"],
+		GPUModel:    n.Labels["nvidia.com/gpu.product"],
 		Schedulable: !n.Spec.Unschedulable,
 		Allocatable: resources(n.Status.Allocatable),
 		MaxPods:     n.Status.Allocatable.Pods().Value(),
@@ -192,3 +193,18 @@ func pending(p *corev1.Pod) measure.PendingPod {
 
 // NewClient wraps an authenticated Kubernetes client.
 func NewClient(cs kubernetes.Interface) *Client { return &Client{cs: cs} }
+
+// ProfilerEndpoints returns pod IPs of running constellation-profiler pods in ns, keyed by node name.
+func (c *Client) ProfilerEndpoints(ctx context.Context, ns string) (map[string]string, error) {
+	list, err := c.cs.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "app=constellation-profiler"})
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(list.Items))
+	for _, p := range list.Items {
+		if p.Status.Phase == corev1.PodRunning && p.Spec.NodeName != "" && p.Status.PodIP != "" {
+			out[p.Spec.NodeName] = p.Status.PodIP
+		}
+	}
+	return out, nil
+}

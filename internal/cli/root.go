@@ -46,6 +46,7 @@ func NewRootCommand() *cobra.Command {
 		newLeaveCommand(opts),
 		newClustersCommand(opts),
 		newAppsCommand(opts),
+		newUICommand(opts),
 		newObserveCommand(opts),
 		newAgentCommand(opts),
 		newHubCommand(),

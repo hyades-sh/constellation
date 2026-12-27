@@ -87,6 +87,7 @@ func agentCommand(profiler bool) *cobra.Command {
 			if node == "" {
 				return fmt.Errorf("NODE_NAME is required")
 			}
+			go serveNodeLoad(ctx, node)
 		}
 		rabbitReceive := os.Getenv("RECEIVE_RABBITMQ") == "true"
 		if addr := os.Getenv("RECEIVE_REDIS"); (addr != "" || rabbitReceive) && !profiler {
@@ -118,7 +119,7 @@ func agentCommand(profiler bool) *cobra.Command {
 			} else if secret := os.Getenv("NETWORK_SECRET"); secret != "" && (os.Getenv("RECEIVE_REDIS") != "" || rabbitReceive) {
 				go a.findAddress(ctx, ns, secret)
 			}
-			go a.hub.lookAtNodes(ctx, a.cluster)
+			go a.hub.lookAtNodes(ctx, a.cluster, ns)
 			go a.hub.run(ctx)
 		}
 		log.Printf("Observe agent in %s, collector node=%q", ns, node)
@@ -613,9 +614,14 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 		status["nextWorker"] = next
 		if clustered && a.hub != nil {
 			lookForRoom(s)
+			brokerKind := "redis"
+			if !spec.Queue.redis() {
+				brokerKind = "rabbitmq"
+			}
 			app := &hubpb.App{App: spec.app(obj), Remote: spec.foreign(), SloMs: float64(slo) / float64(time.Millisecond),
 				Incoming: arrived, Completed: m.CompletedMsgS, Backlog: s.backlog, Capacity: measured,
-				Arrived: s.added, ArrivedMs: s.at.UnixMilli(), Workers: int32(s.Ready), Batch: int32(s.batch), Share: fit.Share}
+				Arrived: s.added, ArrivedMs: s.at.UnixMilli(), Workers: int32(s.Ready), Batch: int32(s.batch), Share: fit.Share,
+				Broker: brokerKind, Placement: s.Nodes}
 			if next.Current != nil {
 				app.Capacity = *next.Current
 			} else if v, ok := model.EstimatedCapacity(s.batch, s.Ready); measured == 0 && ok {

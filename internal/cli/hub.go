@@ -235,12 +235,13 @@ func (l *hubLink) run(ctx context.Context) {
 	}
 }
 
-// lookAtNodes keeps the free space of the cluster up to date for constellation clusters.
-func (l *hubLink) lookAtNodes(ctx context.Context, c *kube.Client) {
+// lookAtNodes keeps cluster space and real kernel node load up to date for the hub and UI.
+func (l *hubLink) lookAtNodes(ctx context.Context, c *kube.Client, ns string) {
 	problem := ""
-	for ; ctx.Err() == nil; sleepFor(ctx, 30*time.Second) {
-		call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	for ; ctx.Err() == nil; sleepFor(ctx, 5*time.Second) {
+		call, cancel := context.WithTimeout(ctx, 4*time.Second)
 		snap, err := c.Snapshot(call)
+		loads := scrapeNodeLoads(call, c, ns)
 		cancel()
 		if err != nil {
 			if text := err.Error(); text != problem {
@@ -250,15 +251,52 @@ func (l *hubLink) lookAtNodes(ctx context.Context, c *kube.Client) {
 			continue
 		}
 		var all, free measure.Resources
+		var gpuAll, gpuFree int32
 		count := int32(0)
+		nodes := make([]*hubpb.NodeInfo, 0, len(snap.Nodes))
 		for _, n := range snap.Nodes {
+			nf := n.Free()
+			cpuLoad, memLoad, gpuLoad := -1.0, -1.0, -1.0
+			gpuModel := n.GPUModel
+			if nl, ok := loads[n.Name]; ok {
+				cpuLoad, memLoad, gpuLoad = nl.CPULoadPct, nl.MemLoadPct, nl.GPULoadPct
+				if gpuModel == "" && nl.GPUModel != "" {
+					gpuModel = nl.GPUModel
+				}
+			}
+			nodes = append(nodes, &hubpb.NodeInfo{
+				Name:          n.Name,
+				Arch:          n.Arch,
+				Ready:         n.Ready,
+				Schedulable:   n.Schedulable,
+				Cpu:           float64(n.Allocatable.MilliCPU) / 1000,
+				CpuFree:       float64(nf.MilliCPU) / 1000,
+				Memory:        float64(n.Allocatable.Memory),
+				MemoryFree:    float64(nf.Memory),
+				Gpu:           int32(n.Allocatable.GPU),
+				GpuFree:       int32(nf.GPU),
+				GpuModel:      gpuModel,
+				Pods:          int32(n.Pods),
+				MaxPods:       int32(n.MaxPods),
+				CpuLoadPct:    cpuLoad,
+				MemoryLoadPct: memLoad,
+				GpuLoadPct:    gpuLoad,
+			})
+			if n.Ready {
+				// Production GPU nodes are usually tainted so only GPU pods land on them;
+				// still count their GPUs in cluster GPU capacity/usage.
+				gpuAll += int32(n.Allocatable.GPU)
+				gpuFree += int32(nf.GPU)
+			}
 			if n.Ready && n.Schedulable {
-				all, free, count = all.Add(n.Allocatable), free.Add(n.Free()), count+1
+				all, free, count = all.Add(n.Allocatable), free.Add(nf), count+1
 			}
 		}
 		l.mu.Lock()
 		l.space.Nodes, l.space.Cpu, l.space.CpuFree = count, float64(all.MilliCPU)/1000, float64(free.MilliCPU)/1000
 		l.space.Memory, l.space.MemoryFree = float64(all.Memory), float64(free.Memory)
+		l.space.Gpu, l.space.GpuFree = gpuAll, gpuFree
+		l.space.NodeList = nodes
 		l.mu.Unlock()
 	}
 }
@@ -274,7 +312,8 @@ func (l *hubLink) report() *hubpb.Report {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	r := &hubpb.Report{Cluster: l.cluster, Address: l.address, LatencyMs: l.latency,
-		Nodes: l.space.Nodes, Cpu: l.space.Cpu, CpuFree: l.space.CpuFree, Memory: l.space.Memory, MemoryFree: l.space.MemoryFree}
+		Nodes: l.space.Nodes, Cpu: l.space.Cpu, CpuFree: l.space.CpuFree, Memory: l.space.Memory, MemoryFree: l.space.MemoryFree,
+		Gpu: l.space.Gpu, GpuFree: l.space.GpuFree, NodeList: l.space.NodeList}
 	for name, a := range l.apps {
 		if time.Since(a.at) > l.staleLimit() {
 			delete(l.apps, name)

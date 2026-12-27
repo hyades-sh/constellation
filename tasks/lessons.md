@@ -30,3 +30,8 @@ works: do not present it as unfinished. Say which users a proposed change is for
 - On JetPack 5 Tegra nodes, `nvidia-device-plugin` requires `DEVICE_DISCOVERY_STRATEGY=tegra` (and tolerating `hyades/edge=true:NoSchedule` on `k3s-pc/ubuntu`).
 - Cluster notes: `agx12` is JetPack 6 (L4T R36); `agx2`, `agx13`, `agx15` and `k3s-pc/ubuntu` are JetPack 5 (L4T R35).
   Headscale runs at `https://lupiso.com` (check `/key?v=130`).
+
+## Never fake workloads or mislabel metrics (27 Dec 2026)
+- Never substitute `time.Sleep` or dummy workloads when testing or demonstrating a GPU/real workload; use actual GPU/compute work or explicitly state what the workload does up front.
+- Never label Kubernetes resource requests/allocations (`allocatable - requested`) as live hardware utilization (`% used`). Clearly distinguish Kubernetes quota allocation (`allocated` / `free`) from real hardware load (sysfs/cgroup/NVML).
+- Do not repeatedly ask to commit/push while the user is still investigating or fixing an active problem.
