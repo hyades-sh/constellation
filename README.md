@@ -12,7 +12,9 @@ You install it once and tell it which application to look after. From then on:
   set the number any more.
 - **Help from other clusters.** When one cluster is full, the rest of its work is done in others. When the load falls, nothing
   is sent any more and the helpers stop after ten minutes without work.
-- **A view of it all.** `constellation apps` shows who does what:
+- **A view of it all.** `constellation apps` shows who does what in the terminal, and `constellation ui` opens an
+  embedded read-only Web UI showing live cluster topology, cross-cluster flows, why an app is overflowing, and per-node
+  real hardware utilization (CPU, RAM, and GPU):
 
 ```
 my-app/orders: 1500 messages/s arrive in cluster-1
@@ -42,6 +44,12 @@ starts it earlier. Help also costs workers: in the second run 1344 worker-second
 GPU workers were also tested on real Jetson clusters (Xavier and Orin): the agent learned per-GPU-model throughput from
 completion intervals, forecast a 3-GPU heterogeneous placement within 4% of actual throughput, and overflowed GPU work
 from a single-GPU home Jetson to a four-Jetson lab cluster over Headscale (auto-installing and scaling to all four GPUs).
+
+On 27 Dec 2026, a real PyTorch CUDA FP16 matmul workload (`60 × 4096×4096` per job) was run on a desktop RTX 4070 in
+`k3s-pc` (`maxReplicas: 4`, `15s` SLO, no artificial pod cap) overflowing over Headscale + mTLS (69 ms RTT) to Jetson
+Orin and Xavier GPUs in `agx15`: at 10.4 jobs/s incoming, the RTX 4070 saturated at ~7.35 jobs/s (84–100% live GPU load
+via `nvidia-smi`, `0 fits`) and the hub routed ~3.67 jobs/s to `agx15` (3 CUDA workers hitting up to 100% live GPU load
+via `/sys/devices/gpu.0/load`), completing all 10.4 jobs/s.
 
 #### Redis Streams and RabbitMQ (two real clusters, 26 Dec 2026)
 
@@ -271,6 +279,7 @@ kubectl --context cluster-1 -n my-app apply -f consumer.yaml
 ```sh
 constellation --context cluster-1 clusters
 constellation --context cluster-1 apps
+constellation --context cluster-1 ui
 kubectl --context cluster-1 -n my-app get consumers.constellation.io
 ```
 
@@ -282,6 +291,16 @@ kubectl --context cluster-1 -n my-app get consumers.constellation.io
 | `CAN DO` | The measured capacity of these workers. `-`: not measured yet |
 | `WAITING` | Messages in the queue there |
 | `SENT THERE` | Messages per second that the hub sends there |
+
+`ui` port-forwards the hub's embedded read-only Web UI to `http://127.0.0.1:7445` (configurable with `--listen`,
+`--no-open`, or `--demo` to preview the layout without a cluster). It displays:
+
+- **Live Cluster Topology:** drag-and-drop cluster cards, cross-cluster flow rates, and measured RTT.
+- **Applications & Queue Flows:** throughput sparklines, placement tables, and the concrete reason overflow is active
+  (`fits`, `mayAdd`, measured capacity vs incoming rate).
+- **Nodes & GPUs:** Kubernetes resource allocations (`req` / `alloc`) shown separately from live kernel hardware load
+  (`/proc/stat` CPU%, `/proc/meminfo` RAM%, Jetson `/sys/devices/**/gpu.0/load`, and `nvidia-smi` for desktop/datacenter
+  NVIDIA GPUs).
 
 The last command shows one cluster: the number of workers, the number that the agent suggests and the capacity.
 
