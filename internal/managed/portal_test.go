@@ -87,13 +87,6 @@ func TestPortalInviteCodeOTPResendAndRateLimit(t *testing.T) {
 	api := httptest.NewServer(srv)
 	defer api.Close()
 
-	// 1. GET / serves the embedded HTML portal page.
-	pageResp, err := api.Client().Get(api.URL + "/")
-	if err != nil || pageResp.StatusCode != http.StatusOK || !strings.Contains(pageResp.Header.Get("Content-Type"), "text/html") {
-		t.Fatalf("GET /: status=%v ct=%q err=%v", pageResp.StatusCode, pageResp.Header.Get("Content-Type"), err)
-	}
-	pageResp.Body.Close()
-
 	postJSON := func(path, ip string, body any) *http.Response {
 		raw, _ := json.Marshal(body)
 		req, _ := http.NewRequest(http.MethodPost, api.URL+path, bytes.NewReader(raw))
@@ -189,11 +182,6 @@ func TestPortalDisabledWithoutInviteCodes(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	rec := httptest.NewRecorder()
-	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET / without invite codes = %d, want 404", rec.Code)
 	}
 	rec2 := httptest.NewRecorder()
 	srv.ServeHTTP(rec2, httptest.NewRequest(http.MethodPost, "/v1/portal/start", strings.NewReader(`{}`)))

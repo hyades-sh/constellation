@@ -76,7 +76,7 @@ func (m *ResendMailer) SendWelcome(ctx context.Context, toEmail, tenant, control
 	body := fmt.Sprintf(`<div style="font-family:system-ui,-apple-system,sans-serif;max-width:600px;margin:0 auto;color:#111827">
   <h2 style="margin-bottom:8px">Welcome to Constellation</h2>
   <p>Your isolated multi-cluster tenant <strong>%s</strong> has been provisioned on <code>%s</code> (ACL locked to <code>tcp:7443</code> and <code>tcp:7444</code> within your tenant).</p>
-  <p>For security, your one-time <code>CONSTELLATION_TOKEN</code> was displayed in your browser and is not included in this email.</p>
+  <p>For security, your one-time <code>CONSTELLATION_TOKEN</code> was displayed in your terminal and is not included in this email.</p>
   <h3 style="margin-top:20px;margin-bottom:8px">Quickstart</h3>
   <pre style="background:#0f172a;color:#e2e8f0;padding:14px;border-radius:8px;overflow:auto;font-size:13px">export CONSTELLATION_TOKEN="cst_..."
 

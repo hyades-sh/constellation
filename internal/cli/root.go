@@ -40,6 +40,7 @@ func NewRootCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&opts.kubeContext, "context", "",
 		"kubeconfig context of the cluster to work on (default: the current context)")
 	root.AddCommand(
+		newSignupCommand(),
 		newInitCommand(opts),
 		newTokenCommand(opts),
 		newJoinCommand(opts),

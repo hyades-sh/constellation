@@ -59,8 +59,8 @@
 - [x] Rolling 5 s background sampler for GPU live load in `node_load.go` (500 ms ticks, 10-sample ring buffer),
       `--gpu-runtime-class` on `join`, required `nodeAffinity` evaluation in `internal/kube/worker_fit.go`,
       `--round=5s` hub default, `.github/workflows/release.yml` (multi-arch GHCR + CLI binaries), `examples/quickstart/`,
-      and invite-only Self-Serve Onboarding Portal (`internal/managed/portal.go`, `portal.html`, `resend.go`) with
-      Resend welcome/owner emails and IP rate limiting.
+      and invite-only CLI signup (`constellation signup`, `internal/managed/portal.go`, `resend.go`) with 6-digit Resend
+      email OTP verification, welcome/owner emails, and IP rate limiting.
 - [x] Managed vs self-hosted Headscale onboarding (`internal/headscale` v1 REST API + multi-tenant ACL policy manager;
       `internal/managed` control plane server, SHA-256 hashed token store, and HTTP client; `constellation control serve`
       & `constellation control tenant create/list/delete`; `--managed` + `CONSTELLATION_TOKEN` and `--headscale` +

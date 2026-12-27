@@ -86,7 +86,6 @@ func NewServer(cfg Config) (*Server, error) {
 		keyTTL:          ttl,
 		mux:             http.NewServeMux(),
 	}
-	s.mux.HandleFunc("/", s.handlePortalPage)
 	s.mux.HandleFunc("/healthz", s.handleHealth)
 	s.mux.HandleFunc("/v1/portal/start", s.handlePortalStart)
 	s.mux.HandleFunc("/v1/portal/verify", s.handlePortalVerify)

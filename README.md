@@ -196,9 +196,16 @@ ACL) or **Self-Hosted** (your own Headscale server).
 
 ### Option A: Managed control plane (recommended for customers)
 
-1. Obtain your scoped customer token (`cst_...`) from the Constellation operator (issued once at onboarding via
-   `constellation control tenant create`). This token can only mint short-lived single-use keys and clean up nodes inside
-   your own isolated tenant — it never exposes the Headscale admin API or other tenants.
+1. Register an isolated tenant from the CLI with your beta invite code (verifies your email with a 6-digit code and
+   prints your one-time `CONSTELLATION_TOKEN`):
+
+```sh
+constellation signup --managed https://mesh.example.com/constellation
+```
+
+   *(Alternatively, an operator can issue a token directly via `constellation control tenant create`.)* This token can only
+   mint short-lived single-use keys and clean up nodes inside your own isolated tenant — it never exposes the Headscale
+   admin API or other tenants.
 2. Export it and install the hub in `cluster-1`:
 
 ```sh
@@ -390,11 +397,10 @@ constellation control serve \
 Customer tokens are persisted only as SHA-256 hashes (verified in constant time), and each tenant receives an isolated
 Headscale grant allowing only `tcp:7443` and `tcp:7444` between its own nodes.
 
-- **Invite-only self-serve portal with email OTP (optional):** Set `CONTROL_INVITE_CODE` (comma-separated codes) and
-  `RESEND_API_KEY` (or `RESEND_API`) to enable the embedded 2-step onboarding portal at `GET /` (`POST /v1/portal/start`
-  emails a single-use 6-digit verification code valid for 10 minutes; `POST /v1/portal/verify` provisions the tenant and
-  displays the one-time `CONSTELLATION_TOKEN` in the browser; rate-limited per IP and rejects duplicate tenant names with
-  `409 Conflict`).
+- **Invite-only CLI signup with email OTP (optional):** Set `CONTROL_INVITE_CODE` (comma-separated codes) and
+  `RESEND_API_KEY` (or `RESEND_API`) to let beta customers run `constellation signup --managed <url>` (emails a
+  single-use 6-digit verification code valid for 10 minutes, provisions the tenant on verification, prints the one-time
+  `CONSTELLATION_TOKEN` in the terminal, rate-limits per IP, and rejects duplicate tenant names with `409 Conflict`).
 - **Welcome & owner notification emails:** Configure `--email-from` and optional `CONTROL_NOTIFY_EMAIL` to send Resend
   welcome emails (with setup commands, never emailing the secret token) and notify the operator on new signups.
 

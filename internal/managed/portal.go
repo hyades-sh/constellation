@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
-	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"log"
@@ -18,12 +17,9 @@ import (
 	"github.com/kemalcanbora/constellation/internal/headscale"
 )
 
-//go:embed portal.html
-var portalHTML []byte
-
 const (
 	otpTTL         = 10 * time.Minute
-	otpMaxAttempts = 5
+	otpMaxAttempts = 3
 )
 
 // PortalStartRequest initiates email OTP verification after validating the beta invite code.
@@ -136,25 +132,6 @@ func (o *otpStore) verify(challengeID, code string) (email, tenant string, statu
 	email, tenant = ch.email, ch.tenant
 	delete(o.items, challengeID)
 	return email, tenant, http.StatusOK, ""
-}
-
-func (s *Server) handlePortalPage(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method != http.MethodGet {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	if len(s.inviteCodes) == 0 {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(portalHTML)
 }
 
 func (s *Server) handlePortalStart(w http.ResponseWriter, r *http.Request) {

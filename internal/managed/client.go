@@ -42,6 +42,36 @@ func NewClient(baseURL, token string, httpClient *http.Client) (*Client, error) 
 	}, nil
 }
 
+// NewPublicClient constructs a Managed API client without a Bearer token, used
+// during invite-only CLI signup (/v1/portal/start and /v1/portal/verify).
+func NewPublicClient(baseURL string, httpClient *http.Client) (*Client, error) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return nil, fmt.Errorf("invalid managed control-plane URL %q", baseURL)
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &Client{
+		baseURL: strings.TrimRight(u.String(), "/"),
+		http:    httpClient,
+	}, nil
+}
+
+// StartSignup validates the invite code and emails a 6-digit OTP verification code.
+func (c *Client) StartSignup(ctx context.Context, req PortalStartRequest) (PortalStartResponse, error) {
+	var resp PortalStartResponse
+	err := c.do(ctx, http.MethodPost, "/v1/portal/start", req, &resp)
+	return resp, err
+}
+
+// VerifySignup submits the 6-digit email OTP code and returns the one-time customer token.
+func (c *Client) VerifySignup(ctx context.Context, challengeID, code string) (PortalSignupResponse, error) {
+	var resp PortalSignupResponse
+	err := c.do(ctx, http.MethodPost, "/v1/portal/verify", PortalVerifyRequest{ChallengeID: challengeID, Code: code}, &resp)
+	return resp, err
+}
+
 // MintKey requests a fresh single-use Headscale pre-auth key for the token's tenant.
 func (c *Client) MintKey(ctx context.Context, ensureACL bool) (MintKeyResponse, error) {
 	var resp MintKeyResponse
@@ -96,7 +126,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
