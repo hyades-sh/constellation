@@ -21,14 +21,20 @@ func run(t *testing.T, args ...string) (string, error) {
 
 func TestCommands(t *testing.T) {
 	t.Setenv(keyVariable, "")
+	t.Setenv(apiKeyVariable, "")
+	t.Setenv(managedTokenVariable, "")
 	tests := []struct {
 		name    string
 		args    []string
 		wantErr string // "" means success
 		wantOut string // substring of stdout
 	}{
-		{"init without headscale", []string{"init", "--image", "i"}, `required flag(s) "headscale"`, ""},
+		{"init without network", []string{"init", "--image", "i"}, "specify exactly one of --managed", ""},
+		{"init both networks", []string{"init", "--image", "i", "--headscale", "https://hs", "--managed", "https://cp"}, "specify exactly one of --managed", ""},
 		{"init http headscale", []string{"init", "--image", "i", "--headscale", "http://hs"}, "https URL", ""},
+		{"init http managed", []string{"init", "--image", "i", "--managed", "http://cp"}, "https URL", ""},
+		{"init managed with tenant", []string{"init", "--image", "i", "--managed", "https://cp", "--tenant", "acme"}, "--tenant cannot be used with --managed", ""},
+		{"init managed without token", []string{"init", "--image", "i", "--managed", "https://cp"}, "CONSTELLATION_TOKEN", ""},
 		{"init without key", []string{"init", "--image", "i", "--headscale", "https://hs"}, "HEADSCALE_KEY", ""},
 		{"token bad name", []string{"token", "--name", "Hub_1", "--out", "f"}, "invalid cluster name", ""},
 		{"token name too long", []string{"token", "--name", strings.Repeat("a", 64), "--out", "f"}, "invalid cluster name", ""},

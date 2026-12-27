@@ -59,8 +59,14 @@
 - [ ] Rolling 5 s background sampler for GPU live load in `node_load.go` (to smooth instantaneous `0% <-> 100%` spikes
       between jobs) and `tolerations`-aware `measure.Fits` / `WorkerFit` (so tainted GPU nodes like `k3s-pc/ubuntu`
       can accept multi-arch tolerant workloads before overflowing).
-- [ ] Managed vs self-hosted Headscale onboarding (multi-tenant ACLs, optional mirror flags for Tailscale/Redis images,
-      and 5 s default hub round).
+- [x] Managed vs self-hosted Headscale onboarding (`internal/headscale` v1 REST API + multi-tenant ACL policy manager;
+      `internal/managed` control plane server, SHA-256 hashed token store, and HTTP client; `constellation control serve`
+      & `constellation control tenant create/list/delete`; `--managed` + `CONSTELLATION_TOKEN` and `--headscale` +
+      `HEADSCALE_API_KEY` + `--tenant` + `--no-acl` across `init`, `token`, `join`, and automatic node cleanup on `leave`).
+      Verified live on `lupiso.com` (Headscale v0.29.9 `policy.mode: database` + `constellation-control` behind nginx with
+      `/v1/admin/*` returning 404) + `k3s-pc` (27 Dec 2026: `init --managed` -> `token` -> `join` -> `clusters` -> cross-tenant
+      IP guard `deleted: 0` -> `leave --hub` auto-deleted both hub `100.64.0.1` and agent `100.64.0.2` from Headscale).
+- [ ] Optional mirror flags for Tailscale/Redis images and 5 s default hub round.
 - [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
 - [ ] Kafka.
 - [ ] Capacity forecasts for placements that were never seen, and for other kinds of applications than the test one.

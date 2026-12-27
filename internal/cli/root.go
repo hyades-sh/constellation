@@ -50,6 +50,7 @@ func NewRootCommand() *cobra.Command {
 		newObserveCommand(opts),
 		newAgentCommand(opts),
 		newHubCommand(),
+		newControlCommand(),
 	)
 	return root
 }

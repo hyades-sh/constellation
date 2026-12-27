@@ -19,7 +19,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/kemalcanbora/constellation/deploy"
+	"github.com/kemalcanbora/constellation/internal/headscale"
 	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/kemalcanbora/constellation/internal/managed"
 )
 
 const (
@@ -28,6 +30,8 @@ const (
 	hubPort            = "7444"
 	networkProxy       = "127.0.0.1:1055"
 	keyVariable        = "HEADSCALE_KEY"
+	apiKeyVariable     = "HEADSCALE_API_KEY"
+	defaultTenant      = "constellation"
 	networkImage       = "tailscale/tailscale:stable"
 	// setupTime is how long images may take to arrive and programs to start.
 	setupTime = 5 * time.Minute
@@ -56,13 +60,75 @@ func (s *setup) connect() (*kube.Installer, error) {
 	return c.Installer(s.namespace)
 }
 
-// headscaleKey reads the key from the environment: arguments are visible to every user of the machine.
+// headscaleKey reads a manual pre-auth key from the environment: arguments are visible to every user of the machine.
 func headscaleKey() (string, error) {
 	key := strings.TrimSpace(os.Getenv(keyVariable))
 	if key == "" {
-		return "", fmt.Errorf("put a pre-auth key of the Headscale server into the variable %s", keyVariable)
+		return "", fmt.Errorf("set %s (recommended, automatic per-tenant keys and ACLs) or %s (manual pre-auth key)", apiKeyVariable, keyVariable)
 	}
 	return key, nil
+}
+
+func headscaleAPIKey() string {
+	return strings.TrimSpace(os.Getenv(apiKeyVariable))
+}
+
+func managedToken() string {
+	return strings.TrimSpace(os.Getenv(managedTokenVariable))
+}
+
+func managedClient(baseURL string) (*managed.Client, error) {
+	tok := managedToken()
+	if tok == "" {
+		return nil, fmt.Errorf("set %s in the environment (customer token from your Constellation Managed control plane)", managedTokenVariable)
+	}
+	return managed.NewClient(baseURL, tok, nil)
+}
+
+func headscaleClient(baseURL string) (*headscale.Client, error) {
+	apiKey := headscaleAPIKey()
+	if apiKey == "" {
+		return nil, nil
+	}
+	return headscale.New(baseURL, apiKey, nil)
+}
+
+// resolveHeadscaleKey obtains a pre-auth key either automatically through the Headscale
+// REST API (when HEADSCALE_API_KEY is set) or from the manual HEADSCALE_KEY variable.
+func resolveHeadscaleKey(ctx context.Context, baseURL, tenant string, ensureACL bool) (key, resolvedTenant string, aclChanged, usedAPI bool, err error) {
+	client, err := headscaleClient(baseURL)
+	if err != nil {
+		return "", "", false, false, err
+	}
+	if client == nil {
+		k, err := headscaleKey()
+		return k, tenant, false, false, err
+	}
+	if tenant == "" {
+		tenant = defaultTenant
+	}
+	user, err := client.EnsureUser(ctx, tenant)
+	if err != nil {
+		return "", "", false, true, err
+	}
+	if ensureACL {
+		aclChanged, err = client.EnsureTenantPolicy(ctx, tenant)
+		if err != nil {
+			if errors.Is(err, headscale.ErrPolicyFileMode) {
+				return "", "", false, true, fmt.Errorf("headscale policy mode is not database: add 'policy: { mode: database }' to Headscale config.yaml, or re-run with --no-acl (%w)", err)
+			}
+			return "", "", false, true, err
+		}
+	}
+	preAuth, err := client.CreatePreAuthKey(ctx, user.ID, headscale.PreAuthKeyOptions{
+		Reusable:  false,
+		Ephemeral: false,
+		TTL:       headscale.DefaultKeyTTL,
+	})
+	if err != nil {
+		return "", "", false, true, err
+	}
+	return preAuth.Key, tenant, aclChanged, true, nil
 }
 
 // networkIP reads the address that the connection next to a program got, "" if there is none yet.
@@ -111,16 +177,28 @@ func secret(name string, data map[string][]byte) *unstructured.Unstructured {
 
 // connection is what a program needs to talk to the other clusters.
 type connection struct {
-	Headscale string     `json:"headscale"` // URL
-	Key       string     `json:"key"`       // pre-auth key
-	CA        []byte     `json:"ca"`        // certificate
+	Headscale string     `json:"headscale"`         // URL
+	Tenant    string     `json:"tenant,omitempty"`  // Headscale user/tenant, if managed via API
+	Managed   string     `json:"managed,omitempty"` // Managed control-plane URL, if used
+	Key       string     `json:"key"`               // pre-auth key
+	CA        []byte     `json:"ca"`                // certificate
 	Own       credential `json:"own"`
 	host      string     // name in the network
 }
 
 func (c connection) secrets(app string) []*unstructured.Unstructured {
+	tlsData := map[string][]byte{"ca.crt": c.CA, "tls.crt": c.Own.Cert, "tls.key": c.Own.Key}
+	if c.Headscale != "" {
+		tlsData["headscale"] = []byte(c.Headscale)
+	}
+	if c.Tenant != "" {
+		tlsData["headscale-user"] = []byte(c.Tenant)
+	}
+	if c.Managed != "" {
+		tlsData["managed"] = []byte(c.Managed)
+	}
 	return []*unstructured.Unstructured{
-		secret(app+"-tls", map[string][]byte{"ca.crt": c.CA, "tls.crt": c.Own.Cert, "tls.key": c.Own.Key}),
+		secret(app+"-tls", tlsData),
 		secret(app+"-network", map[string][]byte{"authkey": []byte(c.Key)}),
 	}
 }

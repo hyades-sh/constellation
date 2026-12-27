@@ -1,14 +1,18 @@
 package cli
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/kemalcanbora/constellation/internal/headscale"
 )
 
 // joinToken holds all that a cluster needs to join. Whoever has it can join under this name.
@@ -41,30 +45,34 @@ func readToken(file string) (joinToken, error) {
 
 func newTokenCommand(opts *options) *cobra.Command {
 	s := &setup{options: opts}
-	var name, out string
+	var name, out, tenant string
 	cmd := &cobra.Command{
 		Use:   "token",
 		Short: "Write the file with which a cluster can join (run it for the hub's cluster)",
 		Long: "Write the file with which a cluster can join. Run it for the hub's cluster. The file is secret: whoever has it " +
-			"can join under this name. A pre-auth key of the Headscale server must be in the variable " + keyVariable + ".",
+			"can join under this name. Set " + apiKeyVariable + " to mint a short-lived single-use pre-auth key automatically, " +
+			"or set " + keyVariable + " with a manual pre-auth key.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := validateClusterName(name); err != nil {
 				return err
 			}
-			key, err := headscaleKey()
-			if err != nil {
-				return err
+			if tenant != "" {
+				if err := headscale.ValidateTenant(tenant); err != nil {
+					return err
+				}
 			}
 			in, err := s.connect()
 			if err != nil {
 				return err
 			}
-			ca, err := in.Secret(cmd.Context(), s.namespace, caSecret)
+			ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
+			defer cancel()
+			ca, err := in.Secret(ctx, s.namespace, caSecret)
 			if err != nil {
 				return err
 			}
-			network, err := in.Secret(cmd.Context(), s.namespace, hubName+"-network")
+			network, err := in.Secret(ctx, s.namespace, hubName+"-network")
 			if err != nil {
 				return err
 			}
@@ -72,11 +80,35 @@ func newTokenCommand(opts *options) *cobra.Command {
 			if len(ca["ca.key"]) == 0 || ip == "" {
 				return fmt.Errorf("no hub in the namespace %s of this cluster: run constellation init first", s.namespace)
 			}
+			if tenant == "" {
+				tenant = string(ca["headscale-user"])
+			}
+			headscaleURL := string(ca["headscale"])
+			managedURL := strings.TrimSpace(string(ca["managed"]))
+			var key, resolvedTenant string
+			if managedURL != "" {
+				mc, err := managedClient(managedURL)
+				if err != nil {
+					return err
+				}
+				minted, err := mc.MintKey(ctx, false)
+				if err != nil {
+					return err
+				}
+				headscaleURL = minted.HeadscaleURL
+				resolvedTenant = minted.Tenant
+				key = minted.PreAuthKey
+			} else {
+				key, resolvedTenant, _, _, err = resolveHeadscaleKey(ctx, headscaleURL, tenant, false)
+				if err != nil {
+					return err
+				}
+			}
 			own, err := credential{ca["ca.crt"], ca["ca.key"]}.issue(agentRole, name)
 			if err != nil {
 				return err
 			}
-			t := joinToken{name, net.JoinHostPort(ip, hubPort), connection{Headscale: string(ca["headscale"]), Key: key, CA: ca["ca.crt"], Own: own}}
+			t := joinToken{name, net.JoinHostPort(ip, hubPort), connection{Headscale: headscaleURL, Tenant: resolvedTenant, Managed: managedURL, Key: key, CA: ca["ca.crt"], Own: own}}
 			f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 			if err != nil {
 				return err
@@ -95,6 +127,7 @@ func newTokenCommand(opts *options) *cobra.Command {
 	s.flags(cmd, false)
 	cmd.Flags().StringVar(&name, "name", "", "name of the cluster that will join (required)")
 	cmd.Flags().StringVar(&out, "out", "", "file to write (required)")
+	cmd.Flags().StringVar(&tenant, "tenant", "", "Headscale user/tenant override (default: tenant saved during init)")
 	_ = cmd.MarkFlagRequired("name")
 	_ = cmd.MarkFlagRequired("out")
 	return cmd

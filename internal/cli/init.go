@@ -6,39 +6,105 @@ import (
 
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/kemalcanbora/constellation/internal/headscale"
 )
 
 func newInitCommand(opts *options) *cobra.Command {
 	s := &setup{options: opts}
-	var headscale, forecaster string
-	var dryRun bool
+	var headscaleURL, managedURL, tenant, forecaster string
+	var noACL, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Install the hub in this cluster",
-		Long: "Install the hub in this cluster. The clusters find each other through a Headscale server that all of them can " +
-			"reach. A pre-auth key of that server must be in the variable " + keyVariable + ".",
+		Long: "Install the hub in this cluster. Connect through either a Managed control plane (--managed + " + managedTokenVariable + ") " +
+			"or a self-hosted Headscale server (--headscale + " + apiKeyVariable + " for automatic tenant ACLs and keys, or " + keyVariable + " for a manual pre-auth key).",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := validateHTTPSURL("headscale", headscale); err != nil {
-				return err
+			if (headscaleURL == "") == (managedURL == "") {
+				return fmt.Errorf("specify exactly one of --managed (managed control plane) or --headscale (self-hosted Headscale)")
+			}
+			if managedURL != "" {
+				if err := validateHTTPSURL("managed", managedURL); err != nil {
+					return err
+				}
+				if tenant != "" {
+					return fmt.Errorf("--tenant cannot be used with --managed (tenant is fixed by %s)", managedTokenVariable)
+				}
+			} else {
+				if err := validateHTTPSURL("headscale", headscaleURL); err != nil {
+					return err
+				}
+				if tenant != "" {
+					if err := headscale.ValidateTenant(tenant); err != nil {
+						return err
+					}
+				}
 			}
 			if dryRun {
-				printPlan(cmd.OutOrStdout(), "init",
+				steps := []string{
 					fmt.Sprintf("use the namespace %s in the cluster of %s", s.namespace, opts.target()),
 					"create a certificate authority, unless there is one",
-					"install the hub and connect it to "+headscale)
+				}
+				if managedURL != "" {
+					steps = append(steps, "request a single-use pre-auth key and isolated tenant ACL from "+managedURL)
+					steps = append(steps, "install the hub and connect it to the managed Headscale network")
+				} else {
+					if headscaleAPIKey() != "" {
+						t := tenant
+						if t == "" {
+							t = defaultTenant
+						}
+						if noACL {
+							steps = append(steps, fmt.Sprintf("ensure Headscale user %q and mint a single-use pre-auth key (ACL skipped)", t))
+						} else {
+							steps = append(steps, fmt.Sprintf("ensure Headscale user %q, apply isolated tenant ACL (tcp:7443, tcp:7444), and mint a single-use pre-auth key", t))
+						}
+					}
+					steps = append(steps, "install the hub and connect it to "+headscaleURL)
+				}
+				printPlan(cmd.OutOrStdout(), "init", steps...)
 				return showCluster(cmd, opts)
 			}
-			key, err := headscaleKey()
-			if err != nil {
-				return err
+			ctx, cancel := context.WithTimeout(cmd.Context(), setupTime)
+			defer cancel()
+
+			var key, resolvedTenant string
+			var aclChanged, usedAPI bool
+			var err error
+			if managedURL != "" {
+				mc, err := managedClient(managedURL)
+				if err != nil {
+					return err
+				}
+				minted, err := mc.MintKey(ctx, !noACL)
+				if err != nil {
+					return err
+				}
+				headscaleURL = minted.HeadscaleURL
+				resolvedTenant = minted.Tenant
+				key = minted.PreAuthKey
+				aclChanged = minted.ACLChanged
+				usedAPI = true
+			} else {
+				key, resolvedTenant, aclChanged, usedAPI, err = resolveHeadscaleKey(ctx, headscaleURL, tenant, !noACL)
+				if err != nil {
+					return err
+				}
+			}
+			if usedAPI {
+				if aclChanged {
+					fmt.Fprintf(cmd.OutOrStdout(), "headscale tenant %q ready (isolated ACL updated for tcp:7443, tcp:7444)\n", resolvedTenant)
+				} else if !noACL {
+					fmt.Fprintf(cmd.OutOrStdout(), "headscale tenant %q ready (isolated ACL already in place)\n", resolvedTenant)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "headscale tenant %q ready (ACL update skipped)\n", resolvedTenant)
+				}
 			}
 			in, err := s.connect()
 			if err != nil {
 				return err
 			}
-			ctx, cancel := context.WithTimeout(cmd.Context(), setupTime)
-			defer cancel()
 
 			if err := in.Apply(ctx, object("Namespace", s.namespace)); err != nil {
 				return err
@@ -58,11 +124,18 @@ func newInitCommand(opts *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			objects, err := s.hubObjects(connection{Headscale: headscale, Key: key, CA: ca.Cert, Own: own, host: hubName}, forecaster)
+			objects, err := s.hubObjects(connection{Headscale: headscaleURL, Tenant: resolvedTenant, Managed: managedURL, Key: key, CA: ca.Cert, Own: own, host: hubName}, forecaster)
 			if err != nil {
 				return err
 			}
-			if err := in.Apply(ctx, secret(caSecret, map[string][]byte{"ca.crt": ca.Cert, "ca.key": ca.Key, "headscale": []byte(headscale)})); err != nil {
+			caData := map[string][]byte{"ca.crt": ca.Cert, "ca.key": ca.Key, "headscale": []byte(headscaleURL)}
+			if resolvedTenant != "" {
+				caData["headscale-user"] = []byte(resolvedTenant)
+			}
+			if managedURL != "" {
+				caData["managed"] = []byte(managedURL)
+			}
+			if err := in.Apply(ctx, secret(caSecret, caData)); err != nil {
 				return err
 			}
 			if err := in.Apply(ctx, objects...); err != nil {
@@ -81,10 +154,12 @@ func newInitCommand(opts *options) *cobra.Command {
 		},
 	}
 	s.flags(cmd, true)
-	cmd.Flags().StringVar(&headscale, "headscale", "", "URL of the Headscale server (required)")
+	cmd.Flags().StringVar(&managedURL, "managed", "", "URL of the Constellation Managed control plane (uses "+managedTokenVariable+")")
+	cmd.Flags().StringVar(&headscaleURL, "headscale", "", "URL of a self-hosted Headscale server")
+	cmd.Flags().StringVar(&tenant, "tenant", "", "Headscale user/tenant for multi-tenant isolation when using --headscale + "+apiKeyVariable+" (default "+defaultTenant+")")
+	cmd.Flags().BoolVar(&noACL, "no-acl", false, "skip automatic Headscale ACL policy update (use if Headscale manages ACLs from a file)")
 	cmd.Flags().StringVar(&forecaster, "forecaster", "", "image of the forecast service, built from forecaster/ (default: no forecasts)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be done")
-	_ = cmd.MarkFlagRequired("headscale")
 	return cmd
 }
 

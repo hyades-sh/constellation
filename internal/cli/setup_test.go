@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -228,5 +230,98 @@ func TestUseRedisPVC(t *testing.T) {
 	vols := redisDeploy.Spec.Template.Spec.Volumes
 	if len(vols) != 1 || vols[0].PersistentVolumeClaim == nil || vols[0].PersistentVolumeClaim.ClaimName != redisPVCName || vols[0].EmptyDir != nil {
 		t.Fatalf("unexpected redis volumes: %+v", vols)
+	}
+}
+
+func TestResolveHeadscaleKeyAndCleanup(t *testing.T) {
+	// 1. Neither HEADSCALE_API_KEY nor HEADSCALE_KEY fails clearly.
+	t.Setenv(apiKeyVariable, "")
+	t.Setenv(keyVariable, "")
+	if _, _, _, _, err := resolveHeadscaleKey(context.Background(), "https://hs.example", "acme", true); err == nil {
+		t.Fatal("expected error when neither env var is set")
+	}
+
+	// 2. Manual HEADSCALE_KEY still works (backwards compatible).
+	t.Setenv(keyVariable, "hskey-manual")
+	key, tenant, aclChanged, usedAPI, err := resolveHeadscaleKey(context.Background(), "https://hs.example", "", true)
+	if err != nil || key != "hskey-manual" || tenant != "" || aclChanged || usedAPI {
+		t.Fatalf("manual fallback: key=%q tenant=%q aclChanged=%v usedAPI=%v err=%v", key, tenant, aclChanged, usedAPI, err)
+	}
+
+	// 3. HEADSCALE_API_KEY auto-creates tenant, applies isolated ACL, mints single-use key, and deletes nodes on leave.
+	var (
+		policy    string
+		policySet bool
+		deleted   []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/user":
+			_ = json.NewEncoder(w).Encode(map[string]any{"users": []any{}})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/user":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			_ = json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "3", "name": body["name"]}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/policy":
+			if !policySet {
+				http.Error(w, `{"message":"acl policy not found"}`, http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"policy": policy})
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/policy":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			policy = body["policy"]
+			policySet = true
+			_ = json.NewEncoder(w).Encode(map[string]string{"policy": policy})
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/preauthkey":
+			_ = json.NewEncoder(w).Encode(map[string]any{"preAuthKey": map[string]any{"id": "11", "user": "3", "key": "hskey-auto-single"}})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/node":
+			_ = json.NewEncoder(w).Encode(map[string]any{"nodes": []map[string]any{
+				{"id": "55", "name": "constellation-edge", "ipAddresses": []string{"100.64.0.5"}, "user": map[string]string{"id": "3", "name": "acme"}},
+			}})
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/node/"):
+			deleted = append(deleted, strings.TrimPrefix(r.URL.Path, "/api/v1/node/"))
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv(apiKeyVariable, "api-secret")
+	key, tenant, aclChanged, usedAPI, err = resolveHeadscaleKey(context.Background(), srv.URL, "acme", true)
+	if err != nil || key != "hskey-auto-single" || tenant != "acme" || !aclChanged || !usedAPI {
+		t.Fatalf("API mode: key=%q tenant=%q aclChanged=%v usedAPI=%v err=%v", key, tenant, aclChanged, usedAPI, err)
+	}
+	if !strings.Contains(policy, `"acme@"`) || !strings.Contains(policy, `"tcp:7443"`) || !strings.Contains(policy, `"tcp:7444"`) {
+		t.Fatalf("unexpected policy:\n%s", policy)
+	}
+
+	var out, errOut bytes.Buffer
+	cleanupHeadscaleNodes(context.Background(), []headscaleNodeTarget{{baseURL: srv.URL, tenant: "acme", ip: "100.64.0.5"}}, &out, &errOut)
+	if len(deleted) != 1 || deleted[0] != "55" || errOut.Len() != 0 || !strings.Contains(out.String(), "removed 1 Headscale node(s)") {
+		t.Fatalf("cleanupHeadscaleNodes: deleted=%v out=%q err=%q", deleted, out.String(), errOut.String())
+	}
+
+	// 4. Managed cleanup routes through POST /v1/nodes/cleanup using CONSTELLATION_TOKEN.
+	var managedGotIP string
+	managedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer cst_test" || r.URL.Path != "/v1/nodes/cleanup" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		managedGotIP = body["ip"]
+		_ = json.NewEncoder(w).Encode(map[string]any{"tenant": "acme", "deleted": 1})
+	}))
+	defer managedSrv.Close()
+	t.Setenv(managedTokenVariable, "cst_test")
+	out.Reset()
+	errOut.Reset()
+	cleanupHeadscaleNodes(context.Background(), []headscaleNodeTarget{{managedURL: managedSrv.URL, ip: "100.64.0.7"}}, &out, &errOut)
+	if managedGotIP != "100.64.0.7" || errOut.Len() != 0 || !strings.Contains(out.String(), "removed 1 Headscale node(s)") {
+		t.Fatalf("managed cleanup: ip=%q out=%q err=%q", managedGotIP, out.String(), errOut.String())
 	}
 }

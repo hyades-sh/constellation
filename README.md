@@ -160,9 +160,9 @@ The multi-cluster instructions below use Redis Streams.
 ## What you need
 
 - Two or more Kubernetes clusters, and `kubectl` access to each of them.
-- An application that reads a Redis Stream through a consumer group and acknowledges each message.
-- A [Headscale](https://headscale.net) server that all clusters reach by HTTPS, best on port 443. The clusters do not have
-  to reach each other.
+- An application that reads a Redis Stream (or RabbitMQ queue) and acknowledges each message.
+- Either a **Managed Constellation control plane token** (`CONSTELLATION_TOKEN`, no Headscale setup needed) **or** your
+  own [Headscale](https://headscale.net) server reachable by HTTPS. The clusters do not have to reach each other directly.
 - An image registry that the clusters can pull from.
 - Go 1.27 and Docker, to build.
 
@@ -191,17 +191,42 @@ If your clusters have both kinds of nodes, build one image for each and join the
 
 ## 2. Install the hub
 
-Create a key on the Headscale server. Do not make it `--ephemeral`: Headscale would delete a cluster that is off for a
-few minutes.
+Choose either **Managed** (zero Headscale setup on your side; each customer is isolated to its own Headscale tenant and
+ACL) or **Self-Hosted** (your own Headscale server).
+
+### Option A: Managed control plane (recommended for customers)
+
+1. Obtain your scoped customer token (`cst_...`) from the Constellation operator (issued once at onboarding via
+   `constellation control tenant create`). This token can only mint short-lived single-use keys and clean up nodes inside
+   your own isolated tenant — it never exposes the Headscale admin API or other tenants.
+2. Export it and install the hub in `cluster-1`:
 
 ```sh
-headscale preauthkeys create --user <id> --reusable --expiration 3h
+export CONSTELLATION_TOKEN="cst_..."
+constellation --context cluster-1 init --managed https://mesh.example.com/constellation --image "$IMAGE"
 ```
 
-Then install the hub in one of the clusters, here `cluster-1`:
+The CLI fetches your tenant's Headscale URL, verifies your isolated ACL (`tcp:7443` and `tcp:7444` only within your
+tenant), and mints a single-use 30-minute pre-auth key automatically.
+
+### Option B: Self-hosted Headscale
+
+- **Automatic (recommended, Headscale `policy.mode: database`):** Create a Headscale API key once
+  (`headscale apikeys create --expiration 365d`) and let Constellation create the tenant user, apply per-tenant ACL
+  isolation (`tcp:7443`, `tcp:7444`), and mint single-use 30-minute pre-auth keys automatically:
 
 ```sh
-export HEADSCALE_KEY=<key>
+export HEADSCALE_API_KEY="hskey-api-..."
+constellation --context cluster-1 init --headscale https://headscale.example.com --tenant acme --image "$IMAGE"
+```
+
+*(If your Headscale server manages ACLs from a static file instead of `database` mode, pass `--no-acl`.)*
+
+- **Manual pre-auth key:** If you prefer not to give the CLI a Headscale API key, create a non-ephemeral key on your
+  Headscale server (`headscale preauthkeys create --user <id> --reusable --expiration 3h`) and pass `HEADSCALE_KEY`:
+
+```sh
+export HEADSCALE_KEY="hskey-auth-..."
 constellation --context cluster-1 init --headscale https://headscale.example.com --image "$IMAGE"
 ```
 
@@ -209,8 +234,9 @@ constellation --context cluster-1 init --headscale https://headscale.example.com
 
 ## 3. Connect the clusters
 
-Each cluster needs a token file of its own, also the one with the hub. In this example the work arrives in `cluster-1`,
-and `cluster-2` helps:
+Each cluster needs a token file of its own, including the hub's cluster. With `--managed` (`CONSTELLATION_TOKEN`) or
+self-hosted `HEADSCALE_API_KEY`, `constellation token` automatically mints a fresh single-use 30-minute pre-auth key for
+each cluster — no manual Headscale commands needed. In this example work arrives in `cluster-1`, and `cluster-2` helps:
 
 ```sh
 constellation --context cluster-1 token --name cluster-1 --out cluster-1.token
@@ -228,7 +254,7 @@ Any number of clusters can join in the same way.
   takes work for applications that you installed there yourself.
 - `--storage-class` / `--storage-size` (default `1Gi`): `constellation-redis` automatically uses a PersistentVolumeClaim
   when the cluster has a default StorageClass (so queued work survives pod restarts), and falls back to `emptyDir` otherwise.
-- The token file is secret. Whoever has it can join under that name.
+- The token file is secret. Whoever has it can join under that name; delete it right after `join`.
 
 ## 4. Add your application
 
@@ -327,8 +353,50 @@ constellation --context cluster-1 leave --namespace my-app
 constellation --context cluster-1 leave --hub
 ```
 
-`leave` first finishes the work of other clusters. Your applications stay. Afterwards delete the nodes and the key on the
-Headscale server.
+`leave` first drains and finishes the work of other clusters. Your applications and `Consumer` resources stay.
+
+- **Automatic Headscale cleanup:** If `CONSTELLATION_TOKEN` (Managed mode) or `HEADSCALE_API_KEY` (Self-Hosted API mode)
+  is exported in your shell, `leave` automatically deletes the leaving cluster's node(s) from Headscale.
+- **Manual mode (`HEADSCALE_KEY` only):** Delete the old node records and pre-auth keys on your Headscale server manually.
+
+## Operating a Managed multi-tenant control plane
+
+To host a shared Headscale server for multiple customers with strict network-level isolation:
+
+1. Enable database policy mode in Headscale's `config.yaml`:
+
+```yaml
+policy:
+  mode: database
+```
+
+2. Run `constellation control serve` on the same private Docker network as Headscale (keep `HEADSCALE_API_KEY` and
+   `CONTROL_ADMIN_TOKEN` strictly on the server, and block `/v1/admin/` at your reverse proxy):
+
+```sh
+constellation control serve \
+  --listen=:8090 \
+  --headscale-internal=http://headscale:8080 \
+  --headscale-public=https://mesh.example.com \
+  --state=/var/lib/constellation-control/tenants.json
+```
+
+Customer tokens are persisted only as SHA-256 hashes (verified in constant time), and each tenant receives an isolated
+Headscale grant allowing only `tcp:7443` and `tcp:7444` between its own nodes.
+
+3. Provision, list, or revoke customer tenants from the server (or from your signup/billing backend over the internal
+   network):
+
+```sh
+# Create an isolated tenant and print its one-time CONSTELLATION_TOKEN (cst_...)
+docker exec constellation-control /constellation control tenant create --name acme
+
+# List active tenant tokens (prefixes only, never plaintext secrets)
+docker exec constellation-control /constellation control tenant list
+
+# Revoke all tokens, delete all Headscale nodes of that tenant, and remove its ACL grant
+docker exec constellation-control /constellation control tenant delete --name acme
+```
 
 ## Limits
 
