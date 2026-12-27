@@ -1,0 +1,225 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: constellation-demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-redis
+  namespace: constellation-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: demo-redis}
+  template:
+    metadata:
+      labels: {app: demo-redis}
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          ports: [{containerPort: 6379}]
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-redis
+  namespace: constellation-demo
+spec:
+  selector: {app: demo-redis}
+  ports: [{port: 6379}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: demo-code
+  namespace: constellation-demo
+data:
+  worker.py: |
+    import hashlib, os, socket, time
+
+    host = os.environ.get("REDIS_HOST", "demo-redis")
+    port = int(os.environ.get("REDIS_PORT", "6379"))
+    stream = os.environ.get("STREAM", "demo-jobs")
+    group = os.environ.get("GROUP", "workers")
+    consumer = os.environ.get("HOSTNAME", "worker")
+    iters = int(os.environ.get("HASH_ITERS", "120000"))
+
+    def cmd(s, rf, *args):
+        parts = [f"*{len(args)}\r\n".encode()]
+        for a in args:
+            b = str(a).encode()
+            parts.append(f"${len(b)}\r\n".encode() + b + b"\r\n")
+        s.sendall(b"".join(parts))
+        return read_resp(rf)
+
+    def read_resp(rf):
+        line = rf.readline()
+        if not line:
+            raise EOFError("redis closed")
+        t, body = line[:1], line[1:-2]
+        if t in (b"+", b"-"):
+            return body.decode()
+        if t == b":":
+            return int(body)
+        if t == b"$":
+            n = int(body)
+            if n < 0:
+                return None
+            data = rf.read(n)
+            rf.read(2)
+            return data.decode()
+        if t == b"*":
+            n = int(body)
+            if n < 0:
+                return None
+            return [read_resp(rf) for _ in range(n)]
+        return None
+
+    while True:
+        try:
+            s = socket.create_connection((host, port), timeout=10)
+            rf = s.makefile("rb")
+            cmd(s, rf, "XGROUP", "CREATE", stream, group, "0", "MKSTREAM")
+            print(f"worker {consumer} connected to {host}:{port} stream={stream} iters={iters}", flush=True)
+            done = 0
+            while True:
+                res = cmd(s, rf, "XREADGROUP", "GROUP", group, consumer, "COUNT", "1", "BLOCK", "2000", "STREAMS", stream, ">")
+                if not res:
+                    continue
+                for _, entries in res:
+                    for msg_id, fields in entries:
+                        payload = (fields[1] if len(fields) > 1 else msg_id).encode()
+                        # Real CPU work: PBKDF2-HMAC-SHA256 key derivation (no sleep)
+                        hashlib.pbkdf2_hmac("sha256", payload, b"constellation-demo", iters)
+                        cmd(s, rf, "XACK", stream, group, msg_id)
+                        done += 1
+                        if done % 50 == 0:
+                            print(f"worker {consumer} completed={done}", flush=True)
+        except Exception as e:
+            print(f"reconnecting after error: {e}", flush=True)
+            time.sleep(1)
+
+  feeder.py: |
+    import os, socket, time
+
+    host = os.environ.get("REDIS_HOST", "demo-redis")
+    port = int(os.environ.get("REDIS_PORT", "6379"))
+    stream = os.environ.get("STREAM", "demo-jobs")
+    rate = float(os.environ.get("RATE", "25"))
+
+    def send_xadd(s, rf, idx):
+        args = ["XADD", stream, "MAXLEN", "~", "20000", "*", "job", f"msg-{idx}"]
+        parts = [f"*{len(args)}\r\n".encode()]
+        for a in args:
+            b = a.encode()
+            parts.append(f"${len(b)}\r\n".encode() + b + b"\r\n")
+        s.sendall(b"".join(parts))
+        rf.readline()
+
+    idx = 0
+    while True:
+        try:
+            s = socket.create_connection((host, port), timeout=10)
+            rf = s.makefile("rb")
+            print(f"feeder connected to {host}:{port} stream={stream} rate={rate}/s", flush=True)
+            next_at = time.monotonic()
+            while True:
+                now = time.monotonic()
+                if now < next_at:
+                    time.sleep(next_at - now)
+                send_xadd(s, rf, idx)
+                idx += 1
+                next_at += 1.0 / rate
+        except Exception as e:
+            print(f"feeder reconnecting: {e}", flush=True)
+            time.sleep(1)
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-worker
+  namespace: constellation-demo
+spec:
+  selector:
+    matchLabels: {app: demo-worker}
+  template:
+    metadata:
+      labels: {app: demo-worker}
+    spec:
+      volumes:
+        - name: code
+          configMap: {name: demo-code}
+      containers:
+        - name: worker
+          image: python:3.12-slim
+          command: ["python3", "-u", "/code/worker.py"]
+          env:
+            - {name: REDIS_HOST, value: demo-redis}
+            - {name: REDIS_PORT, value: "6379"}
+            - {name: STREAM, value: demo-jobs}
+            - {name: HASH_ITERS, value: "120000"}
+          volumeMounts:
+            - {name: code, mountPath: /code, readOnly: true}
+          resources:
+            requests: {cpu: 500m, memory: 128Mi}
+            limits: {cpu: "1", memory: 256Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-feeder
+  namespace: constellation-demo
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: demo-feeder}
+  template:
+    metadata:
+      labels: {app: demo-feeder}
+    spec:
+      volumes:
+        - name: code
+          configMap: {name: demo-code}
+      containers:
+        - name: feeder
+          image: python:3.12-slim
+          command: ["python3", "-u", "/code/feeder.py"]
+          env:
+            - {name: REDIS_HOST, value: demo-redis}
+            - {name: REDIS_PORT, value: "6379"}
+            - {name: STREAM, value: demo-jobs}
+            - {name: RATE, value: "25"}
+          volumeMounts:
+            - {name: code, mountPath: /code, readOnly: true}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: 200m, memory: 128Mi}
+---
+apiVersion: constellation.io/v1alpha1
+kind: Consumer
+metadata:
+  name: demo
+  namespace: constellation-demo
+spec:
+  mode: Auto
+  deployment: demo-worker
+  batchSize: 1
+  minReplicas: 1
+  maxReplicas: 2
+  slo: 5s
+  queue:
+    type: redis
+    address: demo-redis:6379
+    dedicatedDeployment: demo-redis
+    stream: demo-jobs
+    group: workers
+  remote:
+    env:
+      host: REDIS_HOST
+      port: REDIS_PORT
+      stream: STREAM

@@ -15,14 +15,20 @@ import (
 	"github.com/kemalcanbora/constellation/internal/headscale"
 )
 
-// Server exposes the multi-tenant Managed Headscale control API.
-// Admin endpoints require AdminToken; customer endpoints require a scoped tenant
-// token and strictly confine every action to that token's tenant.
+// Server exposes the multi-tenant Managed Headscale control API and optional
+// invite-only self-serve onboarding portal.
 type Server struct {
 	hs              *headscale.Client
 	store           *Store
 	headscalePublic string
+	controlPublic   string
 	adminToken      string
+	inviteCodes     []string
+	mailer          Mailer
+	notifyEmail     string
+	limiter         *ipLimiter
+	verifyLimiter   *ipLimiter
+	otps            *otpStore
 	keyTTL          time.Duration
 	policyMu        sync.Mutex
 	mux             *http.ServeMux
@@ -33,7 +39,11 @@ type Config struct {
 	Headscale       *headscale.Client
 	Store           *Store
 	HeadscalePublic string        // Public HTTPS URL Tailscale clients connect to, e.g. https://lupiso.com
+	ControlPublic   string        // Optional public HTTPS URL of this control plane, e.g. https://lupiso.com/constellation
 	AdminToken      string        // Required Bearer token for /v1/admin/* endpoints
+	InviteCodes     []string      // Non-empty enables invite-only self-serve portal on GET / and POST /v1/portal/signup
+	Mailer          Mailer        // Optional transactional mailer (e.g. ResendMailer)
+	NotifyEmail     string        // Optional operator email notified on new beta signups
 	KeyTTL          time.Duration // Pre-auth key TTL (default headscale.DefaultKeyTTL)
 }
 
@@ -55,15 +65,31 @@ func NewServer(cfg Config) (*Server, error) {
 	if ttl <= 0 {
 		ttl = headscale.DefaultKeyTTL
 	}
+	var codes []string
+	for _, c := range cfg.InviteCodes {
+		if t := strings.TrimSpace(c); t != "" {
+			codes = append(codes, t)
+		}
+	}
 	s := &Server{
 		hs:              cfg.Headscale,
 		store:           cfg.Store,
 		headscalePublic: strings.TrimRight(strings.TrimSpace(cfg.HeadscalePublic), "/"),
+		controlPublic:   strings.TrimRight(strings.TrimSpace(cfg.ControlPublic), "/"),
 		adminToken:      strings.TrimSpace(cfg.AdminToken),
+		inviteCodes:     codes,
+		mailer:          cfg.Mailer,
+		notifyEmail:     strings.TrimSpace(cfg.NotifyEmail),
+		limiter:         newIPLimiter(5, 10*time.Minute),
+		verifyLimiter:   newIPLimiter(15, 10*time.Minute),
+		otps:            newOTPStore(),
 		keyTTL:          ttl,
 		mux:             http.NewServeMux(),
 	}
+	s.mux.HandleFunc("/", s.handlePortalPage)
 	s.mux.HandleFunc("/healthz", s.handleHealth)
+	s.mux.HandleFunc("/v1/portal/start", s.handlePortalStart)
+	s.mux.HandleFunc("/v1/portal/verify", s.handlePortalVerify)
 	s.mux.HandleFunc("/v1/admin/tenants", s.handleAdminTenants)
 	s.mux.HandleFunc("/v1/admin/tenants/", s.handleAdminTenantByName)
 	s.mux.HandleFunc("/v1/keys", s.handleMintKey)
@@ -105,6 +131,7 @@ func (s *Server) requireTenant(w http.ResponseWriter, r *http.Request) (TenantRe
 // CreateTenantRequest is sent by an admin to onboard a tenant and mint a scoped token.
 type CreateTenantRequest struct {
 	Tenant string `json:"tenant"`
+	Email  string `json:"email,omitempty"`
 }
 
 // CreateTenantResponse is returned once when a tenant token is created.
@@ -145,7 +172,7 @@ func (s *Server) handleAdminTenants(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadGateway, fmt.Sprintf("update headscale ACL: %v", err))
 			return
 		}
-		token, rec, err := s.store.Issue(req.Tenant, user.ID)
+		token, rec, err := s.store.Issue(req.Tenant, user.ID, strings.TrimSpace(req.Email))
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, fmt.Sprintf("issue token: %v", err))
 			return

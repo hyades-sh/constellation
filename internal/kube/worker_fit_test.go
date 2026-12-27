@@ -88,3 +88,35 @@ func TestUnverifiedConstraints(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestWorkerFitRequiredNodeAffinity(t *testing.T) {
+	nodes := []corev1.Node{
+		testNode("agx12", func(n *corev1.Node) { n.Labels["kubernetes.io/hostname"] = "agx12"; n.Labels["gpu-gen"] = "6" }),
+		testNode("agx13", func(n *corev1.Node) { n.Labels["kubernetes.io/hostname"] = "agx13"; n.Labels["gpu-gen"] = "5" }),
+		testNode("agx15", func(n *corev1.Node) { n.Labels["kubernetes.io/hostname"] = "agx15"; n.Labels["gpu-gen"] = "5" }),
+	}
+	spec := testPod("", "500m", "512Mi").Spec
+	spec.Affinity = &corev1.Affinity{
+		NodeAffinity: &corev1.NodeAffinity{
+			RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+					MatchExpressions: []corev1.NodeSelectorRequirement{
+						{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"agx12"}},
+						{Key: "gpu-gen", Operator: corev1.NodeSelectorOpLt, Values: []string{"6"}},
+					},
+				}},
+			},
+		},
+	}
+	got := workerFit(&spec, nodes, nil)
+	if len(got.Unverified) != 0 {
+		t.Fatalf("expected 0 unverified rules, got %v", got.Unverified)
+	}
+	reasons := map[string]string{}
+	for _, h := range got.Hosts {
+		reasons[h.Node] = h.Reason
+	}
+	if reasons["agx12"] != "nodeAffinity does not match" || reasons["agx13"] != "" || reasons["agx15"] != "" {
+		t.Fatalf("unexpected affinity results: %+v", reasons)
+	}
+}

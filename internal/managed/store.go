@@ -31,6 +31,7 @@ const TokenPrefix = "cst_"
 type TenantRecord struct {
 	Tenant      string    `json:"tenant"`
 	UserID      string    `json:"userId"`
+	Email       string    `json:"email,omitempty"`
 	TokenHash   string    `json:"tokenHash"`
 	TokenPrefix string    `json:"tokenPrefix"`
 	CreatedAt   time.Time `json:"createdAt"`
@@ -40,6 +41,7 @@ type TenantRecord struct {
 type TenantSummary struct {
 	Tenant      string    `json:"tenant"`
 	UserID      string    `json:"userId"`
+	Email       string    `json:"email,omitempty"`
 	TokenPrefix string    `json:"tokenPrefix"`
 	CreatedAt   time.Time `json:"createdAt"`
 }
@@ -80,9 +82,9 @@ func OpenStore(path string) (*Store, error) {
 	return s, nil
 }
 
-// Issue creates a new random scoped token for (tenant, userID), stores its SHA-256
-// hash, and returns the plaintext token once alongside the saved record.
-func (s *Store) Issue(tenant, userID string) (plaintext string, rec TenantRecord, err error) {
+// Issue creates a new random scoped token for (tenant, userID, optional email),
+// stores its SHA-256 hash, and returns the plaintext token once alongside the saved record.
+func (s *Store) Issue(tenant, userID, email string) (plaintext string, rec TenantRecord, err error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", TenantRecord{}, fmt.Errorf("generate token: %w", err)
@@ -91,6 +93,7 @@ func (s *Store) Issue(tenant, userID string) (plaintext string, rec TenantRecord
 	rec = TenantRecord{
 		Tenant:      tenant,
 		UserID:      userID,
+		Email:       email,
 		TokenHash:   hashToken(plaintext),
 		TokenPrefix: plaintext[:min(len(plaintext), 12)],
 		CreatedAt:   time.Now().UTC(),
@@ -103,6 +106,18 @@ func (s *Store) Issue(tenant, userID string) (plaintext string, rec TenantRecord
 		return "", TenantRecord{}, err
 	}
 	return plaintext, rec, nil
+}
+
+// HasTenant reports whether any active token already exists for tenant.
+func (s *Store) HasTenant(tenant string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, r := range s.records {
+		if r.Tenant == tenant {
+			return true
+		}
+	}
+	return false
 }
 
 // Lookup verifies a customer Bearer token in constant time and returns its tenant record.
@@ -130,6 +145,7 @@ func (s *Store) List() []TenantSummary {
 		out = append(out, TenantSummary{
 			Tenant:      r.Tenant,
 			UserID:      r.UserID,
+			Email:       r.Email,
 			TokenPrefix: r.TokenPrefix,
 			CreatedAt:   r.CreatedAt,
 		})

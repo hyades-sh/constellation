@@ -22,6 +22,10 @@ import (
 const (
 	managedTokenVariable = "CONSTELLATION_TOKEN"
 	controlAdminVariable = "CONTROL_ADMIN_TOKEN"
+	inviteCodeVariable   = "CONTROL_INVITE_CODE"
+	resendKeyVariable    = "RESEND_API_KEY"
+	resendAltVariable    = "RESEND_API"
+	notifyEmailVariable  = "CONTROL_NOTIFY_EMAIL"
 )
 
 func newControlCommand() *cobra.Command {
@@ -40,17 +44,24 @@ func newControlCommand() *cobra.Command {
 }
 
 func newControlServeCommand() *cobra.Command {
-	var listen, hsInternal, hsPublic, statePath string
+	var listen, hsInternal, hsPublic, controlPublic, statePath, inviteCodesRaw, emailFrom, notifyEmail string
 	var keyTTL time.Duration
 	cmd := &cobra.Command{
 		Use:   "serve",
 		Short: "Run the Managed Headscale control plane HTTP server",
 		Long: "Run the Managed Headscale control plane HTTP server next to Headscale. " +
-			"Reads " + apiKeyVariable + " (Headscale API key) and " + controlAdminVariable + " (operator admin token) from the environment.",
+			"Reads " + apiKeyVariable + " (Headscale API key), " + controlAdminVariable + " (operator admin token), " +
+			"optional " + inviteCodeVariable + " (comma-separated invite codes to enable the self-serve portal), " +
+			"and optional " + resendKeyVariable + " / " + resendAltVariable + " (Resend email API key) from the environment.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := validateHTTPSURL("headscale-public", hsPublic); err != nil {
 				return err
+			}
+			if controlPublic != "" {
+				if err := validateHTTPSURL("control-public", controlPublic); err != nil {
+					return err
+				}
 			}
 			hsAPIKey := headscaleAPIKey()
 			if hsAPIKey == "" {
@@ -68,11 +79,35 @@ func newControlServeCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if inviteCodesRaw == "" {
+				inviteCodesRaw = os.Getenv(inviteCodeVariable)
+			}
+			var inviteCodes []string
+			for _, part := range strings.Split(inviteCodesRaw, ",") {
+				if c := strings.TrimSpace(part); c != "" {
+					inviteCodes = append(inviteCodes, c)
+				}
+			}
+			resendKey := strings.TrimSpace(os.Getenv(resendKeyVariable))
+			if resendKey == "" {
+				resendKey = strings.TrimSpace(os.Getenv(resendAltVariable))
+			}
+			var mailer managed.Mailer
+			if resendKey != "" {
+				mailer = managed.NewResendMailer(resendKey, emailFrom, "", nil)
+			}
+			if notifyEmail == "" {
+				notifyEmail = strings.TrimSpace(os.Getenv(notifyEmailVariable))
+			}
 			handler, err := managed.NewServer(managed.Config{
 				Headscale:       hsClient,
 				Store:           store,
 				HeadscalePublic: hsPublic,
+				ControlPublic:   controlPublic,
 				AdminToken:      adminToken,
+				InviteCodes:     inviteCodes,
+				Mailer:          mailer,
+				NotifyEmail:     notifyEmail,
 				KeyTTL:          keyTTL,
 			})
 			if err != nil {
@@ -91,7 +126,8 @@ func newControlServeCommand() *cobra.Command {
 				defer cancel()
 				_ = srv.Shutdown(shutCtx)
 			}()
-			log.Printf("constellation control plane listening on %s (headscale internal=%s public=%s state=%s)", listen, hsInternal, hsPublic, statePath)
+			log.Printf("constellation control plane listening on %s (headscale internal=%s public=%s portal=%v resend=%v state=%s)",
+				listen, hsInternal, hsPublic, len(inviteCodes) > 0, mailer != nil, statePath)
 			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
@@ -101,7 +137,11 @@ func newControlServeCommand() *cobra.Command {
 	cmd.Flags().StringVar(&listen, "listen", ":8090", "HTTP address to listen on")
 	cmd.Flags().StringVar(&hsInternal, "headscale-internal", "http://headscale:8080", "internal Headscale URL reachable by this server")
 	cmd.Flags().StringVar(&hsPublic, "headscale-public", "", "public https Headscale URL returned to customer Tailscale clients (required)")
+	cmd.Flags().StringVar(&controlPublic, "control-public", "", "public https URL of this control plane shown in portal and welcome emails (e.g. https://lupiso.com/constellation)")
 	cmd.Flags().StringVar(&statePath, "state", "/var/lib/constellation-control/tenants.json", "path to persist hashed tenant tokens")
+	cmd.Flags().StringVar(&inviteCodesRaw, "invite-code", "", "comma-separated beta invite codes to enable the self-serve portal (default: $"+inviteCodeVariable+")")
+	cmd.Flags().StringVar(&emailFrom, "email-from", "Constellation <onboarding@resend.dev>", "From address used when sending Resend welcome emails")
+	cmd.Flags().StringVar(&notifyEmail, "notify-email", "", "operator email to notify when a new beta tenant signs up (default: $"+notifyEmailVariable+")")
 	cmd.Flags().DurationVar(&keyTTL, "key-ttl", headscale.DefaultKeyTTL, "lifetime of single-use pre-auth keys minted for tenants")
 	_ = cmd.MarkFlagRequired("headscale-public")
 	return cmd
@@ -168,9 +208,13 @@ func newControlTenantCommand() *cobra.Command {
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
-			fmt.Fprintln(w, "TENANT\tUSER ID\tTOKEN PREFIX\tCREATED")
+			fmt.Fprintln(w, "TENANT\tUSER ID\tEMAIL\tTOKEN PREFIX\tCREATED")
 			for _, t := range tenants {
-				fmt.Fprintf(w, "%s\t%s\t%s...\t%s\n", t.Tenant, t.UserID, t.TokenPrefix, t.CreatedAt.UTC().Format(time.RFC3339))
+				email := t.Email
+				if email == "" {
+					email = "-"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s...\t%s\n", t.Tenant, t.UserID, email, t.TokenPrefix, t.CreatedAt.UTC().Format(time.RFC3339))
 			}
 			return w.Flush()
 		},

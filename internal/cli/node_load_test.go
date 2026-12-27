@@ -50,3 +50,26 @@ func TestParseNvidiaSMI(t *testing.T) {
 		t.Fatal("expected invalid nvidia-smi output to fail")
 	}
 }
+
+func TestGPUWindowRollingAverage(t *testing.T) {
+	w := newGPUWindow(4)
+	if got := w.Avg(); got != -1 {
+		t.Fatalf("empty avg = %v, want -1", got)
+	}
+	w.Add(-1)
+	if got := w.Avg(); got != -1 {
+		t.Fatalf("after negative avg = %v, want -1", got)
+	}
+	w.Add(100)
+	w.Add(0)
+	if got := w.Avg(); math.Abs(got-50) > 1e-6 {
+		t.Fatalf("2-sample avg = %v, want 50", got)
+	}
+	w.Add(100)
+	w.Add(0)
+	w.Add(100)
+	w.Add(100)
+	if got := w.Avg(); math.Abs(got-75) > 1e-6 {
+		t.Fatalf("wrapped avg = %v, want 75", got)
+	}
+}

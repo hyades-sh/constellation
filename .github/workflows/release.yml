@@ -1,0 +1,109 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Set release metadata
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="dev-${GITHUB_SHA::7}"
+          fi
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
+          echo "full_image=${IMAGE}:${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Cross-compile static Linux binaries (amd64 + arm64)
+        run: |
+          LDFLAGS="-s -w -X github.com/kemalcanbora/constellation/internal/cli.DefaultImage=${{ steps.meta.outputs.full_image }}"
+          mkdir -p dist/amd64 dist/arm64
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/amd64/constellation ./cmd/constellation
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/arm64/constellation ./cmd/constellation
+          cp -R bundles dist/amd64/
+          cp -R bundles dist/arm64/
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push multi-arch container image
+        run: |
+          IMAGE="${{ steps.meta.outputs.image }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat > dist/Dockerfile.multiarch <<'EOF'
+          FROM gcr.io/distroless/base-debian12:nonroot
+          ARG TARGETARCH
+          WORKDIR /
+          COPY ${TARGETARCH}/constellation /constellation
+          COPY ${TARGETARCH}/bundles /bundles
+          ENTRYPOINT ["/constellation"]
+          EOF
+          TAGS="--tag ${IMAGE}:${TAG}"
+          if [[ "${TAG}" == v* ]]; then
+            TAGS="${TAGS} --tag ${IMAGE}:latest"
+          fi
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --file dist/Dockerfile.multiarch \
+            ${TAGS} \
+            --push \
+            dist
+
+  binaries:
+    needs: docker
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build CLI release archives
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}"
+          LDFLAGS="-s -w -X github.com/kemalcanbora/constellation/internal/cli.DefaultImage=${IMAGE}"
+          mkdir -p release
+          for pair in "darwin/arm64" "darwin/amd64" "linux/amd64" "linux/arm64"; do
+            OS="${pair%/*}"
+            ARCH="${pair#*/}"
+            STAGE=$(mktemp -d)
+            CGO_ENABLED=0 GOOS="${OS}" GOARCH="${ARCH}" go build -ldflags="${LDFLAGS}" -o "${STAGE}/constellation" ./cmd/constellation
+            tar -C "${STAGE}" -czf "release/constellation_${TAG}_${OS}_${ARCH}.tar.gz" constellation
+            rm -rf "${STAGE}"
+          done
+          (cd release && sha256sum *.tar.gz > checksums.txt)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" release/* \
+            --title "Constellation ${GITHUB_REF_NAME}" \
+            --generate-notes

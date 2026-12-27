@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Constellation — Managed Mesh Access</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2338bdf8'/%3E%3Ccircle cx='16' cy='9' r='2.6' fill='%230b1120'/%3E%3Ccircle cx='9' cy='22' r='2.6' fill='%230b1120'/%3E%3Ccircle cx='23' cy='22' r='2.6' fill='%230b1120'/%3E%3Cpath d='M16 9L9 22M16 9L23 22M9 22H23' stroke='%230b1120' stroke-width='2'/%3E%3C/svg%3E" />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111a2e;
+      --border: #1e2d4d;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+      --err: #f87171;
+      --code: #080d1a;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top, #132242 0%, var(--bg) 55%);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 600px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 10px;
+      background: linear-gradient(135deg, #38bdf8, #818cf8);
+      display: grid; place-items: center; flex-shrink: 0;
+    }
+    h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+    .pills { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 20px; }
+    .pill {
+      font-size: 11px; padding: 4px 10px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.25);
+      color: #bae6fd;
+    }
+    label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin: 14px 0 6px; }
+    input {
+      width: 100%; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--code); color: var(--text);
+      font-size: 14px; outline: none;
+    }
+    input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18); }
+    .otp-input {
+      text-align: center;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 28px;
+      letter-spacing: 10px;
+      padding: 14px;
+    }
+    .hint { font-size: 11px; color: var(--muted); margin-top: 5px; }
+    button {
+      margin-top: 20px; width: 100%; padding: 11px 16px; border: 0; border-radius: 10px;
+      background: var(--accent); color: #082f49; font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    button:hover { background: #7dd3fc; }
+    button:disabled { opacity: 0.6; cursor: not-allowed; }
+    .ghost-btn {
+      margin-top: 10px; background: transparent; color: var(--muted);
+      border: 1px solid var(--border); font-weight: 500;
+    }
+    .ghost-btn:hover { background: rgba(148, 163, 184, 0.08); color: var(--text); }
+    .msg { margin-top: 14px; padding: 10px 12px; border-radius: 10px; font-size: 13px; display: none; }
+    .msg.err { display: block; background: rgba(248, 113, 113, 0.12); border: 1px solid rgba(248, 113, 113, 0.35); color: #fecaca; }
+    .msg.ok { display: block; background: rgba(52, 211, 153, 0.12); border: 1px solid rgba(52, 211, 153, 0.35); color: #a7f3d0; }
+    .step { display: none; }
+    .step.active { display: block; }
+    .token-box {
+      display: flex; gap: 8px; align-items: center;
+      background: var(--code); border: 1px solid rgba(251, 191, 36, 0.45);
+      border-radius: 10px; padding: 10px 12px; margin: 10px 0 6px;
+    }
+    .token-box code {
+      flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 13px; color: #fde68a; word-break: break-all;
+    }
+    .copy-btn {
+      margin: 0; width: auto; padding: 6px 12px; font-size: 12px;
+      background: #1e293b; color: var(--text); border: 1px solid var(--border);
+    }
+    .copy-btn:hover { background: #334155; }
+    .warn-note { font-size: 12px; color: var(--warn); margin: 0 0 16px; }
+    pre {
+      background: var(--code); border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; font-size: 12px; line-height: 1.55; overflow-x: auto; color: #cbd5e1; margin: 8px 0 0;
+    }
+    .sec-head { display: flex; align-items: center; justify-content: space-between; margin-top: 16px; }
+    .sec-head h2 { font-size: 13px; margin: 0; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0b1120" stroke-width="2.2" stroke-linecap="round">
+          <circle cx="12" cy="5" r="2.2" fill="#0b1120"/>
+          <circle cx="5" cy="18" r="2.2" fill="#0b1120"/>
+          <circle cx="19" cy="18" r="2.2" fill="#0b1120"/>
+          <path d="M12 7L5 16M12 7L19 16M7 18H17"/>
+        </svg>
+      </div>
+      <div>
+        <h1>Constellation Managed Mesh</h1>
+        <p class="sub">Invite-only beta · Email-verified isolated multi-cluster access</p>
+      </div>
+    </div>
+
+    <div class="pills">
+      <span class="pill">Isolated Headscale tenant</span>
+      <span class="pill">Strict ACL (tcp:7443, 7444)</span>
+      <span class="pill">6-digit email verification</span>
+    </div>
+
+    <!-- Step 1: Invite code + email + tenant -->
+    <form id="startForm" class="step active">
+      <label for="email">Work email</label>
+      <input id="email" name="email" type="email" required placeholder="you@company.com" autocomplete="email" />
+
+      <label for="tenant">Tenant name</label>
+      <input id="tenant" name="tenant" type="text" required pattern="[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?" placeholder="acme-prod" />
+      <div class="hint">Lowercase letters, digits, and hyphens (e.g. <code>acme</code> or <code>team-gpu</code>).</div>
+
+      <label for="inviteCode">Beta invite code</label>
+      <input id="inviteCode" name="inviteCode" type="password" required placeholder="Enter your invite code" autocomplete="off" />
+
+      <button id="startBtn" type="submit">Send 6-digit verification code</button>
+      <div id="startErr" class="msg err"></div>
+    </form>
+
+    <!-- Step 2: 6-digit email OTP verification -->
+    <form id="verifyForm" class="step">
+      <div id="otpNotice" class="msg ok"></div>
+      <label for="otpCode">6-digit verification code</label>
+      <input id="otpCode" class="otp-input" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required placeholder="000000" autocomplete="one-time-code" />
+      <div class="hint">Check your inbox (and Spam/Promotions). Code expires in 10 minutes.</div>
+
+      <button id="verifyBtn" type="submit">Verify email &amp; create token</button>
+      <button id="backBtn" type="button" class="ghost-btn">Start over</button>
+      <div id="verifyErr" class="msg err"></div>
+    </form>
+
+    <!-- Step 3: Provisioned one-time token & CLI commands -->
+    <section id="resultStep" class="step">
+      <div id="okBox" class="msg ok"></div>
+      <label>Your one-time <code>CONSTELLATION_TOKEN</code></label>
+      <div class="token-box">
+        <code id="tokenVal"></code>
+        <button id="copyToken" type="button" class="copy-btn">Copy</button>
+      </div>
+      <p class="warn-note">Shown once and stored only as a SHA-256 hash on the server. Save it now.</p>
+
+      <div class="sec-head">
+        <h2>Connect your first two clusters</h2>
+        <button id="copyCmds" type="button" class="copy-btn">Copy commands</button>
+      </div>
+      <pre id="cmds"></pre>
+    </section>
+  </main>
+
+  <script>
+    const startForm = document.getElementById('startForm');
+    const verifyForm = document.getElementById('verifyForm');
+    const resultStep = document.getElementById('resultStep');
+    const startBtn = document.getElementById('startBtn');
+    const verifyBtn = document.getElementById('verifyBtn');
+    const backBtn = document.getElementById('backBtn');
+    const startErr = document.getElementById('startErr');
+    const verifyErr = document.getElementById('verifyErr');
+    const otpNotice = document.getElementById('otpNotice');
+    const otpCode = document.getElementById('otpCode');
+    const okBox = document.getElementById('okBox');
+    const tokenVal = document.getElementById('tokenVal');
+    const cmds = document.getElementById('cmds');
+
+    let challengeId = '';
+
+    function showStep(el) {
+      [startForm, verifyForm, resultStep].forEach(s => s.classList.remove('active'));
+      el.classList.add('active');
+    }
+
+    function controlBaseURL() {
+      const p = window.location.pathname.replace(/\/+$/, '');
+      return window.location.origin + p;
+    }
+
+    startForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      startErr.style.display = 'none';
+      startBtn.disabled = true;
+      startBtn.textContent = 'Sending verification code...';
+      try {
+        const res = await fetch('./v1/portal/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: document.getElementById('email').value.trim(),
+            tenant: document.getElementById('tenant').value.trim().toLowerCase(),
+            inviteCode: document.getElementById('inviteCode').value.trim()
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('Request failed (' + res.status + ')'));
+        challengeId = data.challengeId;
+        otpNotice.textContent = 'Sent a 6-digit code to ' + data.email + ' for tenant "' + data.tenant + '".';
+        otpNotice.style.display = 'block';
+        verifyErr.style.display = 'none';
+        otpCode.value = '';
+        showStep(verifyForm);
+        otpCode.focus();
+      } catch (err) {
+        startErr.textContent = err.message || String(err);
+        startErr.style.display = 'block';
+      } finally {
+        startBtn.disabled = false;
+        startBtn.textContent = 'Send 6-digit verification code';
+      }
+    });
+
+    verifyForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      verifyErr.style.display = 'none';
+      verifyBtn.disabled = true;
+      verifyBtn.textContent = 'Verifying & provisioning tenant...';
+      try {
+        const res = await fetch('./v1/portal/verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            challengeId,
+            code: otpCode.value.trim()
+          })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('Verification failed (' + res.status + ')'));
+        const base = data.controlUrl || controlBaseURL();
+        tokenVal.textContent = data.token;
+        cmds.textContent = [
+          'export CONSTELLATION_TOKEN="' + data.token + '"',
+          '',
+          '# 1. Install hub on cluster-1',
+          'constellation --context cluster-1 init --managed ' + base,
+          '',
+          '# 2. Issue join tokens and connect both clusters',
+          'constellation --context cluster-1 token --name cluster-1 --out cluster-1.token',
+          'constellation --context cluster-1 token --name cluster-2 --out cluster-2.token',
+          'constellation --context cluster-1 join --token-file cluster-1.token --namespace my-app',
+          'constellation --context cluster-2 join --token-file cluster-2.token --install-apps',
+          'rm cluster-1.token cluster-2.token',
+          '',
+          '# 3. Open live topology dashboard',
+          'constellation --context cluster-1 ui'
+        ].join('\n');
+        let msg = 'Email verified. Tenant "' + data.tenant + '" is ready with isolated Headscale ACL (tcp:7443, tcp:7444).';
+        if (data.emailSent) msg += ' Quickstart instructions were emailed to ' + data.email + '.';
+        okBox.textContent = msg;
+        okBox.style.display = 'block';
+        showStep(resultStep);
+      } catch (err) {
+        verifyErr.textContent = err.message || String(err);
+        verifyErr.style.display = 'block';
+      } finally {
+        verifyBtn.disabled = false;
+        verifyBtn.textContent = 'Verify email & create token';
+      }
+    });
+
+    backBtn.addEventListener('click', () => {
+      challengeId = '';
+      showStep(startForm);
+    });
+
+    async function copyText(text, btn) {
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+      } catch (_) {}
+    }
+    document.getElementById('copyToken').addEventListener('click', (e) => copyText(tokenVal.textContent, e.target));
+    document.getElementById('copyCmds').addEventListener('click', (e) => copyText(cmds.textContent, e.target));
+  </script>
+</body>
+</html>

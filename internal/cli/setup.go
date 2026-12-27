@@ -37,6 +37,10 @@ const (
 	setupTime = 5 * time.Minute
 )
 
+// DefaultImage is the official multi-arch Constellation container image used when
+// --image is not specified. Release builds stamp the exact tag via -ldflags -X.
+var DefaultImage = "ghcr.io/kemalcanbora/constellation:latest"
+
 // setup holds the flags of the commands that change a cluster.
 type setup struct {
 	*options
@@ -46,9 +50,8 @@ type setup struct {
 func (s *setup) flags(cmd *cobra.Command, images bool) {
 	cmd.Flags().StringVar(&s.namespace, "namespace", "constellation-system", "namespace to use")
 	if images {
-		cmd.Flags().StringVar(&s.image, "image", "", "image of Constellation, built from deploy/Dockerfile (required)")
+		cmd.Flags().StringVar(&s.image, "image", DefaultImage, "image of Constellation, built from deploy/Dockerfile")
 		cmd.Flags().StringVar(&s.registry, "registry", "", "take all images from this registry (default: as their names say)")
-		_ = cmd.MarkFlagRequired("image")
 	}
 }
 

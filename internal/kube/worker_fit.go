@@ -3,6 +3,8 @@ package kube
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,6 +66,8 @@ func workerFit(spec *corev1.PodSpec, nodes []corev1.Node, pods []corev1.Pod) Wor
 			reason = "pod is pinned to " + spec.NodeName
 		case !selects(spec.NodeSelector, n.Labels):
 			reason = "nodeSelector does not match"
+		case !matchesNodeAffinity(spec.Affinity, n):
+			reason = "nodeAffinity does not match"
 		case blockingTaint(spec.Tolerations, n.Spec.Taints) != nil:
 			reason = "taint not tolerated: " + blockingTaint(spec.Tolerations, n.Spec.Taints).ToString()
 		case m.Pods >= m.MaxPods:
@@ -96,6 +100,69 @@ func selects(selector, labels map[string]string) bool {
 	return true
 }
 
+// matchesNodeAffinity evaluates affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.
+// Terms are OR'd; requirements within a term are AND'd.
+func matchesNodeAffinity(affinity *corev1.Affinity, n *corev1.Node) bool {
+	if affinity == nil || affinity.NodeAffinity == nil || affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return true
+	}
+	terms := affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+	if len(terms) == 0 {
+		return false
+	}
+	for _, term := range terms {
+		if matchesNodeSelectorTerm(term, n) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesNodeSelectorTerm(term corev1.NodeSelectorTerm, n *corev1.Node) bool {
+	for _, req := range term.MatchExpressions {
+		if !matchesRequirement(req, n.Labels) {
+			return false
+		}
+	}
+	for _, req := range term.MatchFields {
+		if req.Key == "metadata.name" {
+			if !matchesRequirement(req, map[string]string{"metadata.name": n.Name}) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func matchesRequirement(req corev1.NodeSelectorRequirement, labels map[string]string) bool {
+	val, exists := labels[req.Key]
+	switch req.Operator {
+	case corev1.NodeSelectorOpIn:
+		return exists && slices.Contains(req.Values, val)
+	case corev1.NodeSelectorOpNotIn:
+		return !exists || !slices.Contains(req.Values, val)
+	case corev1.NodeSelectorOpExists:
+		return exists
+	case corev1.NodeSelectorOpDoesNotExist:
+		return !exists
+	case corev1.NodeSelectorOpGt, corev1.NodeSelectorOpLt:
+		if !exists || len(req.Values) != 1 {
+			return false
+		}
+		a, errA := strconv.ParseInt(val, 10, 64)
+		b, errB := strconv.ParseInt(req.Values[0], 10, 64)
+		if errA != nil || errB != nil {
+			return false
+		}
+		if req.Operator == corev1.NodeSelectorOpGt {
+			return a > b
+		}
+		return a < b
+	default:
+		return false
+	}
+}
+
 // blockingTaint is the first taint that keeps a pod with these tolerations off the node.
 func blockingTaint(tolerations []corev1.Toleration, taints []corev1.Taint) *corev1.Taint {
 next:
@@ -125,7 +192,15 @@ func unverified(spec *corev1.PodSpec) []string {
 		}
 	}
 	if a := spec.Affinity; a != nil {
-		add(a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil, "required node affinity")
+		if a.NodeAffinity != nil && a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
+			for _, term := range a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms {
+				for _, mf := range term.MatchFields {
+					if mf.Key != "metadata.name" {
+						add(true, "required node affinity field "+mf.Key)
+					}
+				}
+			}
+		}
 		add(a.PodAffinity != nil && len(a.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0, "required pod affinity")
 		add(a.PodAntiAffinity != nil && len(a.PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution) > 0, "required pod anti-affinity")
 	}

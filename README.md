@@ -254,7 +254,12 @@ Any number of clusters can join in the same way.
   takes work for applications that you installed there yourself.
 - `--storage-class` / `--storage-size` (default `1Gi`): `constellation-redis` automatically uses a PersistentVolumeClaim
   when the cluster has a default StorageClass (so queued work survives pod restarts), and falls back to `emptyDir` otherwise.
+- `--gpu-runtime-class` (e.g. `nvidia`): sets `runtimeClassName` on `constellation-profiler` so `nvidia-smi` live GPU
+  utilization works on desktop/datacenter NVIDIA nodes where the NVIDIA runtime is not the cluster default.
+- `--image` defaults to the official multi-arch release image (`ghcr.io/kemalcanbora/constellation:latest`); pass `--image`
+  only if you built a custom image.
 - The token file is secret. Whoever has it can join under that name; delete it right after `join`.
+- Want to test without touching a production app? See [examples/quickstart](examples/quickstart/README.md) for a 3-minute demo.
 
 ## 4. Add your application
 
@@ -378,11 +383,20 @@ constellation control serve \
   --listen=:8090 \
   --headscale-internal=http://headscale:8080 \
   --headscale-public=https://mesh.example.com \
+  --control-public=https://mesh.example.com/constellation \
   --state=/var/lib/constellation-control/tenants.json
 ```
 
 Customer tokens are persisted only as SHA-256 hashes (verified in constant time), and each tenant receives an isolated
 Headscale grant allowing only `tcp:7443` and `tcp:7444` between its own nodes.
+
+- **Invite-only self-serve portal with email OTP (optional):** Set `CONTROL_INVITE_CODE` (comma-separated codes) and
+  `RESEND_API_KEY` (or `RESEND_API`) to enable the embedded 2-step onboarding portal at `GET /` (`POST /v1/portal/start`
+  emails a single-use 6-digit verification code valid for 10 minutes; `POST /v1/portal/verify` provisions the tenant and
+  displays the one-time `CONSTELLATION_TOKEN` in the browser; rate-limited per IP and rejects duplicate tenant names with
+  `409 Conflict`).
+- **Welcome & owner notification emails:** Configure `--email-from` and optional `CONTROL_NOTIFY_EMAIL` to send Resend
+  welcome emails (with setup commands, never emailing the secret token) and notify the operator on new signups.
 
 3. Provision, list, or revoke customer tenants from the server (or from your signup/billing backend over the internal
    network):

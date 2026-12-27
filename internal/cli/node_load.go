@@ -150,12 +150,55 @@ func readNvidiaSMIGPU(ctx context.Context) (string, float64, bool) {
 	return parseNvidiaSMI(string(out))
 }
 
+// gpuWindow keeps a short rolling window of real kernel GPU utilization samples
+// (e.g. 10 samples at 500ms = 5s) so bursty GPU workloads show their true sustained
+// duty cycle instead of flickering between 0% and 100% between jobs.
+type gpuWindow struct {
+	buf  []float64
+	next int
+	full bool
+}
+
+func newGPUWindow(size int) *gpuWindow {
+	if size < 1 {
+		size = 1
+	}
+	return &gpuWindow{buf: make([]float64, size)}
+}
+
+func (w *gpuWindow) Add(pct float64) {
+	if pct < 0 {
+		return
+	}
+	w.buf[w.next] = pct
+	w.next = (w.next + 1) % len(w.buf)
+	if w.next == 0 {
+		w.full = true
+	}
+}
+
+func (w *gpuWindow) Avg() float64 {
+	n := w.next
+	if w.full {
+		n = len(w.buf)
+	}
+	if n == 0 {
+		return -1
+	}
+	var sum float64
+	for i := 0; i < n; i++ {
+		sum += w.buf[i]
+	}
+	return sum / float64(n)
+}
+
 // serveNodeLoad runs inside the per-node profiler DaemonSet and serves real kernel CPU/RAM/GPU load
 // on :7446 for the namespace agent to scrape.
 func serveNodeLoad(ctx context.Context, node string) {
 	var mu sync.RWMutex
 	cur := nodeLoad{Node: node, CPULoadPct: -1, MemLoadPct: -1, GPULoadPct: -1, GPUModel: localGPUModel()}
 
+	// Sample CPU (/proc/stat delta) and RAM (/proc/meminfo) every 2 seconds.
 	go func() {
 		var prevIdle, prevTotal uint64
 		var hasPrev bool
@@ -190,23 +233,47 @@ func serveNodeLoad(ctx context.Context, node string) {
 					memPct = p
 				}
 			}
+			mu.Lock()
+			cur.CPULoadPct = cpuPct
+			cur.MemLoadPct = memPct
+			mu.Unlock()
+		}
+	}()
+
+	// Sample real GPU load every 500ms and average over the last 5 seconds (10 samples).
+	go func() {
+		_, hasSMI := exec.LookPath("nvidia-smi")
+		win := newGPUWindow(10)
+		sample := func() {
 			gpuPct := readJetsonGPULoad()
 			gpuModel := ""
-			if gpuPct < 0 {
+			if gpuPct < 0 && hasSMI == nil {
 				if m, p, ok := readNvidiaSMIGPU(ctx); ok {
 					gpuModel, gpuPct = m, p
 				}
 			}
+			if gpuPct >= 0 {
+				win.Add(gpuPct)
+			}
 			mu.Lock()
-			cur.CPULoadPct = cpuPct
-			cur.MemLoadPct = memPct
-			cur.GPULoadPct = gpuPct
+			cur.GPULoadPct = win.Avg()
 			if gpuModel != "" {
 				cur.GPUModel = gpuModel
 			} else if cur.GPUModel == "" {
 				cur.GPUModel = localGPUModel()
 			}
 			mu.Unlock()
+		}
+		sample()
+		tick := time.NewTicker(500 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				sample()
+			}
 		}
 	}()
 

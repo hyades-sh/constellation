@@ -19,7 +19,7 @@ spec:
       containers:
         - name: hub
           image: constellation-agent:dev
-          args: [hub, --round=10s]
+          args: [hub, --round=5s]
           ports: [{containerPort: 7444}, {containerPort: 7445}]
           securityContext:
             allowPrivilegeEscalation: false

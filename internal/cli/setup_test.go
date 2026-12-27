@@ -231,6 +231,13 @@ func TestUseRedisPVC(t *testing.T) {
 	if len(vols) != 1 || vols[0].PersistentVolumeClaim == nil || vols[0].PersistentVolumeClaim.ClaimName != redisPVCName || vols[0].EmptyDir != nil {
 		t.Fatalf("unexpected redis volumes: %+v", vols)
 	}
+
+	setProfilerRuntimeClass(objs, "nvidia")
+	var ds appsv1.DaemonSet
+	strict(t, find(objs, "DaemonSet", "constellation-profiler"), &ds)
+	if ds.Spec.Template.Spec.RuntimeClassName == nil || *ds.Spec.Template.Spec.RuntimeClassName != "nvidia" {
+		t.Fatalf("unexpected profiler runtimeClassName: %+v", ds.Spec.Template.Spec.RuntimeClassName)
+	}
 }
 
 func TestResolveHeadscaleKeyAndCleanup(t *testing.T) {

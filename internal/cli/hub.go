@@ -68,7 +68,7 @@ func newHubCommand() *cobra.Command {
 			return server.Serve(listener)
 		}}
 	cmd.Flags().StringVar(&listen, "listen", ":7444", "address for the agents")
-	cmd.Flags().DurationVar(&round, "round", 10*time.Second, "time between two decisions")
+	cmd.Flags().DurationVar(&round, "round", 5*time.Second, "time between two decisions")
 	cmd.Flags().StringVar(&forecaster, "forecaster", "", "URL of the forecast service (default: no forecasts)")
 	cmd.Flags().StringVar(&statusAt, "status", ":7445", "address where constellation clusters and apps ask, without encryption; empty for none")
 	cmd.Flags().StringVar(&history, "history", "", "JSON file with the load per minute before the start (see LoadHistory)")

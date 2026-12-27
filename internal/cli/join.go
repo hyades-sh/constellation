@@ -10,7 +10,7 @@ import (
 
 func newJoinCommand(opts *options) *cobra.Command {
 	s := &setup{options: opts}
-	var file, storageClass, storageSize string
+	var file, storageClass, storageSize, gpuRuntimeClass string
 	var installApps, dryRun bool
 	cmd := &cobra.Command{
 		Use:   "join",
@@ -39,6 +39,9 @@ func newJoinCommand(opts *options) *cobra.Command {
 			objects, err := s.agentObjects(t, installApps)
 			if err != nil {
 				return err
+			}
+			if gpuRuntimeClass != "" {
+				setProfilerRuntimeClass(objects, gpuRuntimeClass)
 			}
 			sc := storageClass
 			if sc == "" {
@@ -80,6 +83,7 @@ func newJoinCommand(opts *options) *cobra.Command {
 	cmd.Flags().BoolVar(&installApps, "install-apps", false, "let the agent start applications of the other clusters here")
 	cmd.Flags().StringVar(&storageClass, "storage-class", "", "StorageClass for constellation-redis PVC (default: cluster default, or emptyDir if none)")
 	cmd.Flags().StringVar(&storageSize, "storage-size", "1Gi", "size of the constellation-redis PersistentVolumeClaim")
+	cmd.Flags().StringVar(&gpuRuntimeClass, "gpu-runtime-class", "", "optional RuntimeClassName (e.g. nvidia) for constellation-profiler so nvidia-smi works on desktop/server GPU nodes")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be done")
 	_ = cmd.MarkFlagRequired("token-file")
 	return cmd
@@ -146,4 +150,13 @@ func useRedisPVC(objects []*unstructured.Unstructured, storageClass, size string
 		}, "spec", "template", "spec", "volumes")
 	}
 	return append([]*unstructured.Unstructured{pvc}, objects...)
+}
+
+// setProfilerRuntimeClass configures spec.template.spec.runtimeClassName on the
+// constellation-profiler DaemonSet (needed for nvidia-smi on desktop/datacenter GPU nodes
+// where the NVIDIA runtime is not the cluster default).
+func setProfilerRuntimeClass(objects []*unstructured.Unstructured, runtimeClass string) {
+	if ds := find(objects, "DaemonSet", "constellation-profiler"); ds != nil && runtimeClass != "" {
+		_ = unstructured.SetNestedField(ds.Object, runtimeClass, "spec", "template", "spec", "runtimeClassName")
+	}
 }

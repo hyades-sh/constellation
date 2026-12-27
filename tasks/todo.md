@@ -56,9 +56,11 @@
       Verified live on `k3s-pc` (RTX 4070) -> `agx15` (`agx2`/`agx13`/`agx15` Jetsons) over Headscale + mTLS with real
       PyTorch CUDA FP16 matmul overflow (27 Dec 2026: 10.4 jobs/s in, RTX 4070 84–100% live GPU load at 7.35/s cap,
       3.67/s routed over 69 ms RTT to `agx15` Jetsons at up to 100% live GPU load).
-- [ ] Rolling 5 s background sampler for GPU live load in `node_load.go` (to smooth instantaneous `0% <-> 100%` spikes
-      between jobs) and `tolerations`-aware `measure.Fits` / `WorkerFit` (so tainted GPU nodes like `k3s-pc/ubuntu`
-      can accept multi-arch tolerant workloads before overflowing).
+- [x] Rolling 5 s background sampler for GPU live load in `node_load.go` (500 ms ticks, 10-sample ring buffer),
+      `--gpu-runtime-class` on `join`, required `nodeAffinity` evaluation in `internal/kube/worker_fit.go`,
+      `--round=5s` hub default, `.github/workflows/release.yml` (multi-arch GHCR + CLI binaries), `examples/quickstart/`,
+      and invite-only Self-Serve Onboarding Portal (`internal/managed/portal.go`, `portal.html`, `resend.go`) with
+      Resend welcome/owner emails and IP rate limiting.
 - [x] Managed vs self-hosted Headscale onboarding (`internal/headscale` v1 REST API + multi-tenant ACL policy manager;
       `internal/managed` control plane server, SHA-256 hashed token store, and HTTP client; `constellation control serve`
       & `constellation control tenant create/list/delete`; `--managed` + `CONSTELLATION_TOKEN` and `--headscale` +
