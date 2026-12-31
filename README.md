@@ -1,189 +1,99 @@
 # Constellation
 
-Your workers take messages from a queue. Sometimes more messages arrive than one Kubernetes cluster can handle, while
-other clusters have free space. Constellation sends the part that is too much to them. The goal: every
-message is done in time, with as few workers as possible.
+**Queue-aware multi-cluster autoscaling and overflow routing for Kubernetes.**
+
+Your workers pull jobs from a Redis Stream or RabbitMQ queue. When traffic spikes beyond what one Kubernetes cluster can
+handle — whether CPU, memory, or GPUs — Constellation scales locally first, then forwards only the excess jobs to other
+clusters that have free capacity. No changes to your producers or workers.
+
+![Live GPU overflow in Constellation UI](docs/live-cuda-overflow.gif)
+*Real live capture (`constellation ui`): a local GPU cluster (`k3s-pc`, RTX 4070) hitting GPU capacity on a PyTorch CUDA
+workload and overflowing excess jobs over encrypted Headscale + mTLS to idle Jetson GPUs (`agx15`), with real kernel
+GPU utilization.*
+
+---
 
 ## What you get
 
-You install it once and tell it which application to look after. From then on:
+Install Constellation once and attach a `Consumer` resource to your existing worker Deployment:
 
-- **The right number of workers.** Not too few, so messages do not wait. Not too many, so nothing is wasted. You do not
-  set the number any more.
-- **Help from other clusters.** When one cluster is full, the rest of its work is done in others. When the load falls, nothing
-  is sent any more and the helpers stop after ten minutes without work.
-- **A view of it all.** `constellation apps` shows who does what in the terminal, and `constellation ui` opens an
-  embedded read-only Web UI showing live cluster topology, cross-cluster flows, why an app is overflowing, and per-node
-  real hardware utilization (CPU, RAM, and GPU):
-
-```
-my-app/orders: 1500 messages/s arrive in cluster-1
-  CLUSTER    WORKERS  DOES   CAN DO  WAITING  SENT THERE
-  cluster-1  2        910/s  1000/s  40       -
-  cluster-2  4        590/s  700/s   5        590/s
-```
-
-In this example 1500 messages arrive every second in `cluster-1`. It can do 1000 and keeps a tenth of that free as a
-reserve. `cluster-2` does the rest.
-
-You do not change your producers or your workers, and there is no training and no test load.
-
-### Does it work?
-
-One run each on two real clusters in different places. `cluster-1`, a PC, got 5% more than it can do. `cluster-2`, four
-Jetsons, helped. About 2 million messages in three minutes. "Late" means later than 2 seconds.
-
-| | Late without help | Late with help | Lost |
-|---|---|---|---|
-| Application already running in `cluster-2`, SSH tunnel | 89% | 1% | 0 |
-| Application had to be installed first, over Headscale | 83% | 19% | 0 |
-
-Starting the application in the other cluster takes time, and messages are late until it runs. The optional forecast
-starts it earlier. Help also costs workers: in the second run 1344 worker-seconds instead of 388.
-
-GPU workers were also tested on real Jetson clusters (Xavier and Orin): the agent learned per-GPU-model throughput from
-completion intervals, forecast a 3-GPU heterogeneous placement within 4% of actual throughput, and overflowed GPU work
-from a single-GPU home Jetson to a four-Jetson lab cluster over Headscale (auto-installing and scaling to all four GPUs).
-
-On 27 Dec 2026, a real PyTorch CUDA FP16 matmul workload (`60 × 4096×4096` per job) was run on a desktop RTX 4070 in
-`k3s-pc` (`maxReplicas: 4`, `15s` SLO, no artificial pod cap) overflowing over Headscale + mTLS (69 ms RTT) to Jetson
-Orin and Xavier GPUs in `agx15`: at 10.4 jobs/s incoming, the RTX 4070 saturated at ~7.35 jobs/s (84–100% live GPU load
-via `nvidia-smi`, `0 fits`) and the hub routed ~3.67 jobs/s to `agx15` (3 CUDA workers hitting up to 100% live GPU load
-via `/sys/devices/gpu.0/load`), completing all 10.4 jobs/s.
-
-#### Redis Streams and RabbitMQ (two real clusters, 26 Dec 2026)
-
-Paired workload on `k3s-pc` (amd64 home) and `agx15` (arm64 Jetson helper): 14,400 messages per run at 240 msg/s
-(256-byte payload, 5 ms work per message, 2 s SLO). Every run had **0 missing and 0 duplicate messages**.
-
-| Experiment | Broker | Mode / Link | Home / Helper | Over 2 s | p95 (ms) | Broker CPU home / helper (s) |
-|---|---|---|---:|---:|---:|---:|
-| Home alone (1 worker) | Redis | Observe | 14,400 / 0 | 90.1% | 18,629 | — |
-| Home alone (1 worker) | RabbitMQ | Observe | 14,400 / 0 | 91.4% | 20,691 | — |
-| Fixed 100/s forwarding (2-run mean) | Redis | Observe | 10,749 / 3,652 | 0.0% | 118 | 1.40 / 1.54 |
-| Fixed 100/s forwarding (2-run mean) | RabbitMQ | Observe | 10,404 / 3,996 | 0.0% | 134 | 4.77 / 4.41 |
-| Auto + Hub, open home (`maxReplicas: 4`) | Redis | Auto, local scale `1→2` | 14,400 / 0 | 0.0% | 496 | 1.64 / 0.55 |
-| Auto + Hub, open home (`maxReplicas: 4`) | RabbitMQ | Auto, local scale `1→2` | 14,400 / 0 | 0.0% | 1,189 | 5.19 / 0.59 |
-| Auto + Hub, home capped at 1 (`--round=5s`, warm) | Redis | Headscale + mTLS (70 ms RTT) | 11,182 / 3,218 | 8.6% | 2,146 | — |
-| Auto + Hub, home capped at 1 (`--round=5s`, warm) | RabbitMQ | Headscale + mTLS (70 ms RTT) | 11,264 / 3,136 | 0.0% | 1,556 | — |
-| Auto + Hub, home capped at 1 (`--round=10s`) | Redis | Headscale + mTLS (70 ms RTT) | 11,171 / 3,229 | 24.7% | 2,840 | — |
-| Auto + Hub, home capped at 1 (`--round=10s`, cold) | RabbitMQ | Headscale + mTLS (70 ms RTT) | 11,288 / 3,112 | 53.3% | 4,581 | — |
-
-Key observations:
-
-- **Broker CPU:** Redis used roughly one third as much broker CPU as RabbitMQ under the same workload.
-- **Hub round length & cold starts:** With default `--round=10s`, overflow starts later under a tight 2 s SLO; shortening
-  to `--round=5s` cut late messages sharply (down to 0.0% for warm RabbitMQ over real Headscale + mTLS). Cold RabbitMQ
-  runs react more slowly than Redis because RabbitMQ's management statistics refresh asynchronously every ~5 s.
-- **Graceful scale-down for slow jobs (verified on `k3s-pc`, 20 s jobs, `slo: 5m`, `START_LIMIT=4m`):** With one busy
-  pod and one idle pod, Auto scaled `2→1` mid-job by protecting the busy pod (`pod-deletion-cost: "100"`) and removing
-  only the idle pod; with both pods busy, scale-down was deferred until both jobs finished, resulting in 0 interrupted jobs.
+- **Scale locally first.** Constellation learns each cluster's real worker throughput directly from live job completions
+  (including heterogeneous GPU models) — no manual benchmarks or synthetic load tests. When load drops, busy pods are
+  protected so running jobs finish uninterrupted.
+- **Spill only the excess.** While a cluster can keep up on its own, nothing leaves. Once it runs out of room or hits
+  its replica limit, only the overflow is forwarded to idle clusters over mTLS. When the spike ends, remote helpers stop
+  automatically.
+- **Zero application code changes.** Keep your existing producers, consumers, and queues. For Redis Streams,
+  Constellation can also install the helper Deployment (including referenced Secrets and ConfigMaps) on the remote
+  cluster automatically.
+- **Live observability (`constellation ui` & `constellation apps`).** See every cluster, live overflow routes, why
+  overflow is active, and real per-node CPU, RAM, and GPU load.
 
 ### When it helps
 
-- Good fit: the load goes up and down, one cluster is sometimes full, and another one has free space.
-- No gain: every cluster always keeps up, or all clusters are full at the same time.
-- Not for: web requests that a user waits for.
+- **Great fit:** Bursty asynchronous queue workloads (AI/GPU inference, video/image/audio processing, OCR, background
+  jobs) where one cluster fills up while another cluster (on-prem, edge, or cloud) has idle capacity.
+- **No gain:** Every cluster always keeps up on its own, or all clusters are saturated at the same time.
+- **Not for:** Synchronous HTTP/web requests where a user is waiting on a direct response.
+
+---
 
 ## How it works
 
-1. **Measure.** The agent in each cluster watches the queue and the workers during normal work. When the workers are
-   busy, it measures the intervals between completions to learn their sustained rate (which works for both fast CPU
-   messages and slower GPU jobs). For workers requesting `nvidia.com/gpu`, it also learns throughput per GPU model. Each
-   cluster and each application has its own capacity, because machines differ.
-2. **Choose the number of workers.** This is what ARCHES does. Every five seconds it looks at how much arrives, how much
-   waits and what the workers can do, and picks a number of workers. It uses two models that are already trained and come
-   with the agent. The measured capacity is the safety net, so that it does not pick too few. If the agent already knows
-   from its measurements which workers on which nodes are enough, it takes exactly those.
-3. **Share.** Every five seconds (configurable with `--round`) the agents report to the hub, one small program in one
-   of the clusters. If a cluster cannot do its work even with more workers, the hub decides how much leaves and where it
-   goes.
-4. **Move.** The agents send the messages directly to each other, encrypted. The hub never sees them. A message leaves
-   its first queue only after the other cluster has saved it.
+1. **Measure:** The agent in each cluster observes queue arrivals, backlog, and real completion intervals to learn what
+   each worker (and GPU model) can sustain.
+2. **Scale locally:** Every five seconds, the agent adjusts worker replicas to meet your `slo`, keeping a small reserve
+   and avoiding interrupting in-flight jobs during scale-down.
+3. **Decide globally:** Every five seconds, agents report capacity, free space, and peer latency to the hub. If a
+   cluster cannot keep up even after scaling locally, the hub chooses the cheapest connected cluster that can meet the
+   `slo` and routes only the excess.
+4. **Move safely:** Agents forward messages directly to each other over mTLS (the hub never sees message payloads). A
+   message is acknowledged on the source queue only after the target cluster has saved it.
 
-If the hub is off, every cluster goes on alone.
+If the hub is unreachable, every cluster continues scaling locally on its own.
 
-## How does it decide where workers run?
-
-Three questions, one after the other.
-
-**1. Can the cluster do it alone?** Every cluster does its own work first. As long as it keeps up, also by adding workers,
-nothing leaves. Only what is too much goes to other clusters.
-
-**2. Which cluster helps?** The hub leaves out every cluster that
-
-- is not connected,
-- has no free CPU, memory or GPU for another worker, or
-- is too far away or too slow, so that a message would take longer than its time limit (`slo`).
-
-From the others it takes the one that needs the fewest additional resources for this work. If one is not enough, the next
-one gets the rest. If several applications need help, the one with the shortest time limit chooses first.
-
-Example: `cluster-1` has 500 messages per second too much, and each may take 200 ms.
-
-| | One worker does | Workers needed | Part of the cluster | Time per message | |
-|---|---|---|---|---|---|
-| `cluster-2` | 150/s | 4 | 10% | 53 ms | **chosen** |
-| `cluster-3` | 300/s | 2 | 25% | 47 ms | costs more |
-| `cluster-4` | 600/s | 1 | 5% | 198 ms | too far away |
-
-The tenth that stays free as a reserve is included. If the application never ran in a cluster, its speed there is not
-known. The hub then assumes the slowest worker that it knows, and corrects this as soon as the workers there are measured.
-
-**3. How many workers, and on which node?** The hub does not decide this. The agent in that cluster does:
-
-- *How many:* it starts with one worker. When that one is ready, the first messages come, and ARCHES adds more as needed.
-- *Which node:* for each node the agent estimates how many messages per second one more worker there would add, and takes
-  the best one. For this, put `schedulerName: constellation` into the pod template of your Deployment. Without it,
-  Kubernetes chooses the node.
-
-## Is it a load balancer?
-
-Not quite. It does share work, but a load balancer spreads requests over servers that are already running.
+### How is it different from a load balancer?
 
 | | Load balancer | Constellation |
 |---|---|---|
-| What it shares | Requests, for example HTTP | Messages in a queue |
-| When | For every request | Only when a cluster cannot keep up |
-| By what | Usually turns, weights or the number of open requests | Measured capacity, time limit and distance |
-| Number of workers | Does not change it | Sets it |
-| Application not running there | Cannot send there | Installs it first, if you allow it |
+| **What it shares** | Synchronous requests (e.g. HTTP) | Asynchronous queue messages |
+| **When it routes remotely** | Every request | Only when the home cluster cannot keep up |
+| **How it decides** | Round-robin, weights, or open connections | Learned worker capacity, queue SLO, and latency |
+| **Autoscaling** | Does not change worker counts | Scales local and remote workers automatically |
+| **Remote app missing** | Cannot route there | Can install it automatically (Redis Streams) |
 
-With the numbers from the first example: a load balancer that sends half of the 1500 messages to each side gives 750 to
-`cluster-2`. It can only do 700, so messages pile up there while `cluster-1` has free capacity. Constellation sends only
-what `cluster-1` cannot do. If the load falls to 800, it sends nothing.
+---
 
-So it is closer to a load balancer and an autoscaler in one, made for queues.
+## Quickstart
 
-For RabbitMQ, see [setup](deploy/README.md#rabbitmq), [multi-cluster transfer](deploy/README.md#rabbitmq-transfer) and [broker CPU profiling](deploy/README.md#rabbitmq-cpu-profiling).
-The multi-cluster instructions below use Redis Streams.
+Want to see overflow in action without touching a production app? Follow the
+[3-minute quickstart demo](examples/quickstart/README.md).
 
-## What you need
+### What you need
 
-- Two or more Kubernetes clusters, and `kubectl` access to each of them.
-- An application that reads a Redis Stream (or RabbitMQ queue) and acknowledges each message.
-- Either a **Managed Constellation control plane token** (`CONSTELLATION_TOKEN` via `constellation signup`, no Headscale
-  setup needed) **or** your own [Headscale](https://headscale.net) server reachable by HTTPS. The clusters do not have to
-  reach each other directly.
-- Optional (only if building custom images from source): Go 1.27, Docker, and an image registry.
+- Two or more Kubernetes clusters with `kubectl` access.
+- A worker Deployment reading from a Redis Stream (or RabbitMQ queue — see [deploy/README.md](deploy/README.md#rabbitmq)).
+- Either a **Managed control plane token** (`CONSTELLATION_TOKEN` via `constellation signup`, zero Headscale setup)
+  **or** your own [Headscale](https://headscale.net) server reachable over HTTPS.
 
-## 1. Install (or build from source)
+### 1. Install the CLI
 
-Download the prebuilt CLI archive for macOS or Linux (`amd64` / `arm64`) from
-[GitHub Releases](https://github.com/hyades-sh/constellation/releases). Prebuilt multi-arch container images are
-published at `ghcr.io/hyades-sh/constellation:latest` and used automatically when `--image` is omitted.
+Download the prebuilt binary for macOS or Linux (`amd64` / `arm64`) from
+[GitHub Releases](https://github.com/hyades-sh/constellation/releases).
 
-To build from source instead:
+Constellation automatically uses the official multi-arch container image `ghcr.io/hyades-sh/constellation:latest`
+when `--image` is omitted.
+
+<details>
+<summary>Build CLI or custom container image from source (optional, requires Go 1.27 &amp; Docker)</summary>
 
 ```sh
 go build -o bin/constellation ./cmd/constellation
 export PATH="$PWD/bin:$PATH"
 ```
 
-Custom container image (set `ARCH` to `amd64` or `arm64`):
-
 ```sh
-export IMAGE=registry.example.com/constellation-agent:v1 ARCH=amd64
+export IMAGE=registry.example.com/constellation:v1 ARCH=amd64
 build=$(mktemp -d)
 CGO_ENABLED=0 GOOS=linux GOARCH=$ARCH go build -ldflags="-s -w" -o "$build/constellation" ./cmd/constellation
 cp -R bundles "$build/"
@@ -191,91 +101,72 @@ docker build --platform linux/$ARCH -f deploy/Dockerfile -t "$IMAGE" "$build"
 docker push "$IMAGE"
 ```
 
-If your clusters have both kinds of nodes, build one image for each and join them under one name with
-`docker manifest create`.
+</details>
 
-## 2. Install the hub
+### 2. Install the hub
 
-Choose either **Managed** (zero Headscale setup on your side; each customer is isolated to its own Headscale tenant and
-ACL) or **Self-Hosted** (your own Headscale server).
+#### Option A: Managed control plane (recommended, no Headscale setup)
 
-### Option A: Managed control plane (recommended for customers)
-
-1. Register an isolated tenant from the CLI with your beta invite code (verifies your email with a 6-digit code and
-   prints your one-time `CONSTELLATION_TOKEN`):
+1. Sign up from the CLI with your beta invite code (verifies your email with a 6-digit code and prints your one-time
+   `CONSTELLATION_TOKEN` scoped exclusively to your isolated tenant):
 
 ```sh
 constellation signup --managed https://mesh.hyades.sh
 ```
 
-   *(Alternatively, an operator can issue a token directly via `constellation control tenant create`.)* This token can only
-   mint short-lived single-use keys and clean up nodes inside your own isolated tenant — it never exposes the Headscale
-   admin API or other tenants.
-2. Export it and install the hub in `cluster-1`:
+2. Export the token and install the hub on `cluster-1`:
 
 ```sh
 export CONSTELLATION_TOKEN="cst_..."
 constellation --context cluster-1 init --managed https://mesh.hyades.sh
 ```
 
-The CLI fetches your tenant's Headscale URL, verifies your isolated ACL (`tcp:7443` and `tcp:7444` only within your
-tenant), and mints a single-use 30-minute pre-auth key automatically.
-
-### Option B: Self-hosted Headscale
+#### Option B: Self-hosted Headscale
 
 - **Automatic (recommended, Headscale `policy.mode: database`):** Create a Headscale API key once
-  (`headscale apikeys create --expiration 365d`) and let Constellation create the tenant user, apply per-tenant ACL
-  isolation (`tcp:7443`, `tcp:7444`), and mint single-use 30-minute pre-auth keys automatically:
+  (`headscale apikeys create --expiration 365d`). Constellation creates the tenant user, isolates its ACL to
+  `tcp:7443` and `tcp:7444`, and mints short-lived single-use pre-auth keys automatically:
 
 ```sh
 export HEADSCALE_API_KEY="hskey-api-..."
-constellation --context cluster-1 init --headscale https://headscale.example.com --tenant acme --image "$IMAGE"
+constellation --context cluster-1 init --headscale https://headscale.example.com --tenant acme
 ```
 
-*(If your Headscale server manages ACLs from a static file instead of `database` mode, pass `--no-acl`.)*
+*(Pass `--no-acl` if your Headscale manages ACLs from a static file.)*
 
-- **Manual pre-auth key:** If you prefer not to give the CLI a Headscale API key, create a non-ephemeral key on your
-  Headscale server (`headscale preauthkeys create --user <id> --reusable --expiration 3h`) and pass `HEADSCALE_KEY`:
+- **Manual pre-auth key:** Create a non-ephemeral key on your Headscale server and export `HEADSCALE_KEY`:
 
 ```sh
 export HEADSCALE_KEY="hskey-auth-..."
-constellation --context cluster-1 init --headscale https://headscale.example.com --image "$IMAGE"
+constellation --context cluster-1 init --headscale https://headscale.example.com
 ```
 
-`--context` is the name of the cluster in your kubeconfig, as with kubectl.
+### 3. Connect your clusters
 
-## 3. Connect the clusters
-
-Each cluster needs a token file of its own, including the hub's cluster. With `--managed` (`CONSTELLATION_TOKEN`) or
-self-hosted `HEADSCALE_API_KEY`, `constellation token` automatically mints a fresh single-use 30-minute pre-auth key for
-each cluster — no manual Headscale commands needed. In this example work arrives in `cluster-1`, and `cluster-2` helps:
+Issue a join token for each cluster (including the hub's cluster). In Managed and Headscale API modes, `token` mints a
+fresh single-use pre-auth key automatically:
 
 ```sh
 constellation --context cluster-1 token --name cluster-1 --out cluster-1.token
 constellation --context cluster-1 token --name cluster-2 --out cluster-2.token
-constellation --context cluster-1 join --token-file cluster-1.token --image "$IMAGE" --namespace my-app
-constellation --context cluster-2 join --token-file cluster-2.token --image "$IMAGE" --install-apps
+
+constellation --context cluster-1 join --token-file cluster-1.token --namespace my-app
+constellation --context cluster-2 join --token-file cluster-2.token --install-apps
 rm cluster-1.token cluster-2.token
 ```
 
-Any number of clusters can join in the same way.
+Useful `join` flags:
 
-- `--namespace` is the namespace of your application. The agent only looks after applications in its own namespace. For a
-  cluster that only helps, leave it out.
-- `--install-apps` lets this cluster start applications of the other clusters. Without it, it only sends work away or
-  takes work for applications that you installed there yourself.
-- `--storage-class` / `--storage-size` (default `1Gi`): `constellation-redis` automatically uses a PersistentVolumeClaim
-  when the cluster has a default StorageClass (so queued work survives pod restarts), and falls back to `emptyDir` otherwise.
-- `--gpu-runtime-class` (e.g. `nvidia`): sets `runtimeClassName` on `constellation-profiler` so `nvidia-smi` live GPU
-  utilization works on desktop/datacenter NVIDIA nodes where the NVIDIA runtime is not the cluster default.
-- `--image` defaults to the official multi-arch release image (`ghcr.io/hyades-sh/constellation:latest`); pass `--image`
-  only if you built a custom image.
-- The token file is secret. Whoever has it can join under that name; delete it right after `join`.
-- Want to test without touching a production app? See [examples/quickstart](examples/quickstart/README.md) for a 3-minute demo.
+- `--namespace`: Namespace containing your application's `Consumer` resources (omit on helper-only clusters).
+- `--install-apps`: Allow this cluster to start helper copies of other clusters' applications (Redis Streams).
+- `--gpu-runtime-class nvidia`: Set `runtimeClassName` on the node profiler so `nvidia-smi` reports live GPU
+  utilization on desktop/server NVIDIA nodes where the NVIDIA runtime is not the default.
+- `--storage-class` / `--storage-size`: Configure persistent storage for `constellation-redis` (auto-detects the
+  cluster's default StorageClass when present).
 
-## 4. Add your application
+### 4. Attach your application
 
-Create a `Consumer` next to your Deployment, in the cluster where the work arrives:
+Create a `Consumer` next to your worker Deployment in the home cluster:
 
 ```yaml
 apiVersion: constellation.io/v1alpha1
@@ -308,61 +199,52 @@ kubectl --context cluster-1 -n my-app apply -f consumer.yaml
 
 | Field | Meaning |
 |---|---|
-| `mode` | `Auto`: the agent sets the number of workers. `Observe` (default): it only recommends one |
-| `deployment` | The Deployment of your workers. Leave `replicas` out of it, and use no HPA or KEDA on it |
-| `batchSize` | How many messages a worker reads at once: 1, 5, 10 or 20 |
-| `slo` | How long a message may take, from the queue to done |
-| `queue.dedicatedDeployment` | The Redis Deployment, if only this application uses it. Otherwise leave it out |
-| `queue.secretRef` | Optional Secret in the same namespace with `password` (and optional `username`, `ca.crt`) for Redis auth / TLS |
-| `queue.tls` | Set `true` to connect to Redis over TLS (uses `ca.crt` from `queue.secretRef` if present, else system CAs) |
-| `remote.env` | The variables that tell your workers where the queue is. Another cluster starts them with its own values. Without `remote`, no other cluster installs the application |
+| `mode` | `Auto` scales workers automatically; `Observe` (default) only reports recommendations without changing replicas |
+| `deployment` | Target worker Deployment (omit `replicas`, and do not attach HPA or KEDA to it) |
+| `batchSize` | Messages a worker reads per batch (`1`, `5`, `10`, or `20`) |
+| `slo` | Target end-to-end time from queue entry to completion |
+| `queue.dedicatedDeployment` | Set if Redis is dedicated to this application; otherwise omit |
+| `queue.secretRef` / `queue.tls` | Optional Secret (`password`, optional `username`, `ca.crt`) and TLS toggle for Redis |
+| `remote.env` | Environment variables your worker reads for queue connection; required for automatic remote install |
 
-## 5. Look at it
+### 5. Watch it live
 
 ```sh
 constellation --context cluster-1 clusters
 constellation --context cluster-1 apps
 constellation --context cluster-1 ui
-kubectl --context cluster-1 -n my-app get consumers.constellation.io
 ```
 
-`clusters` shows the connected clusters, their free space and how far apart they are. `apps` shows the table from above:
+`constellation ui` port-forwards the hub's embedded read-only dashboard to `http://127.0.0.1:7445` (supports `--listen`,
+`--no-open`, and `--demo` to preview without a cluster). It shows:
 
-| Column | Meaning |
-|---|---|
-| `DOES` | Messages per second that are done there now |
-| `CAN DO` | The measured capacity of these workers. `-`: not measured yet |
-| `WAITING` | Messages in the queue there |
-| `SENT THERE` | Messages per second that the hub sends there |
+- **Live Cluster Topology:** Drag-and-drop cluster cards, live overflow routes, and peer RTT.
+- **Applications & Queue Flows:** Throughput sparklines, placement tables, and the concrete reason overflow is active.
+- **Nodes & GPUs:** Kubernetes allocations (`req` / `alloc`) separated cleanly from live Linux kernel hardware load
+  (`/proc/stat` CPU%, `/proc/meminfo` RAM%, Jetson sysfs GPU%, and `nvidia-smi`).
 
-`ui` port-forwards the hub's embedded read-only Web UI to `http://127.0.0.1:7445` (configurable with `--listen`,
-`--no-open`, or `--demo` to preview the layout without a cluster). It displays:
+![Interactive drag-and-drop topology and UI overview using constellation ui --demo](docs/ui-tour.gif)
+*Interactive UI preview (`constellation ui --demo`): drag-and-drop topology, dynamic Bezier flow arrows, overflow
+explanations, sparklines, and per-node GPU allocation vs live load.*
 
-- **Live Cluster Topology:** drag-and-drop cluster cards, cross-cluster flow rates, and measured RTT.
-- **Applications & Queue Flows:** throughput sparklines, placement tables, and the concrete reason overflow is active
-  (`fits`, `mayAdd`, measured capacity vs incoming rate).
-- **Nodes & GPUs:** Kubernetes resource allocations (`req` / `alloc`) shown separately from live kernel hardware load
-  (`/proc/stat` CPU%, `/proc/meminfo` RAM%, Jetson `/sys/devices/**/gpu.0/load`, and `nvidia-smi` for desktop/datacenter
-  NVIDIA GPUs).
+---
 
-The last command shows one cluster: the number of workers, the number that the agent suggests and the capacity.
+## Optional: Proactive forecasting
 
-## Forecast (optional)
-
-With a forecast, another cluster has a worker ready before the load comes. Build the image and give it to `init`:
+With the optional TimesFM forecaster, Constellation pre-warms a remote worker before a predicted spike arrives:
 
 ```sh
 docker build -t registry.example.com/constellation-forecaster:v1 forecaster
 docker push registry.example.com/constellation-forecaster:v1
-constellation --context cluster-1 init --headscale https://headscale.example.com --image "$IMAGE" \
+constellation --context cluster-1 init --managed https://mesh.hyades.sh \
   --forecaster registry.example.com/constellation-forecaster:v1
 ```
 
-It needs about 2.5 GB of memory and no GPU.
+---
 
 ## Remove it
 
-The hub's cluster comes last:
+Disconnect member clusters first, then the hub:
 
 ```sh
 constellation --context cluster-2 leave
@@ -370,15 +252,15 @@ constellation --context cluster-1 leave --namespace my-app
 constellation --context cluster-1 leave --hub
 ```
 
-`leave` first drains and finishes the work of other clusters. Your applications and `Consumer` resources stay.
+`leave` finishes in-flight remote work first while leaving your applications and `Consumer` resources untouched. When
+`CONSTELLATION_TOKEN` (Managed) or `HEADSCALE_API_KEY` (Self-Hosted) is exported, `leave` also deletes the cluster's
+Headscale node records automatically.
 
-- **Automatic Headscale cleanup:** If `CONSTELLATION_TOKEN` (Managed mode) or `HEADSCALE_API_KEY` (Self-Hosted API mode)
-  is exported in your shell, `leave` automatically deletes the leaving cluster's node(s) from Headscale.
-- **Manual mode (`HEADSCALE_KEY` only):** Delete the old node records and pre-auth keys on your Headscale server manually.
+---
 
 ## Operating a Managed multi-tenant control plane
 
-To host a shared Headscale server for multiple customers with strict network-level isolation:
+To host a shared Headscale server with strict per-tenant isolation:
 
 1. Enable database policy mode in Headscale's `config.yaml`:
 
@@ -387,8 +269,8 @@ policy:
   mode: database
 ```
 
-2. Run `constellation control serve` on the same private Docker network as Headscale (keep `HEADSCALE_API_KEY` and
-   `CONTROL_ADMIN_TOKEN` strictly on the server, and block `/v1/admin/` at your reverse proxy):
+2. Run `constellation control serve` next to Headscale on a private Docker network (keep `HEADSCALE_API_KEY` and
+   `CONTROL_ADMIN_TOKEN` strictly on the server, and block `/v1/admin/*` at your reverse proxy):
 
 ```sh
 constellation control serve \
@@ -399,36 +281,34 @@ constellation control serve \
   --state=/var/lib/constellation-control/tenants.json
 ```
 
-Customer tokens are persisted only as SHA-256 hashes (verified in constant time), and each tenant receives an isolated
-Headscale grant allowing only `tcp:7443` and `tcp:7444` between its own nodes.
+- Customer tokens are stored only as SHA-256 hashes (verified in constant time), and each tenant gets an isolated
+  Headscale grant limited to `tcp:7443` and `tcp:7444` within its own nodes.
+- Set `CONTROL_INVITE_CODE` (comma-separated codes) and `RESEND_API_KEY` (or `RESEND_API`) to enable invite-only CLI
+  signup (`constellation signup`) with 6-digit email OTP verification, IP rate limiting, and optional
+  `CONTROL_NOTIFY_EMAIL` alerts.
 
-- **Invite-only CLI signup with email OTP (optional):** Set `CONTROL_INVITE_CODE` (comma-separated codes) and
-  `RESEND_API_KEY` (or `RESEND_API`) to let beta customers run `constellation signup --managed <url>` (emails a
-  single-use 6-digit verification code valid for 10 minutes, provisions the tenant on verification, prints the one-time
-  `CONSTELLATION_TOKEN` in the terminal, rate-limits per IP, and rejects duplicate tenant names with `409 Conflict`).
-- **Welcome & owner notification emails:** Configure `--email-from` and optional `CONTROL_NOTIFY_EMAIL` to send Resend
-  welcome emails (with setup commands, never emailing the secret token) and notify the operator on new signups.
-
-3. Provision, list, or revoke customer tenants from the server (or from your signup/billing backend over the internal
-   network):
+3. Manage tenants directly on the server:
 
 ```sh
-# Create an isolated tenant and print its one-time CONSTELLATION_TOKEN (cst_...)
 docker exec constellation-control /constellation control tenant create --name acme
-
-# List active tenant tokens (prefixes only, never plaintext secrets)
 docker exec constellation-control /constellation control tenant list
-
-# Revoke all tokens, delete all Headscale nodes of that tenant, and remove its ACL grant
 docker exec constellation-control /constellation control tenant delete --name acme
 ```
 
-## Limits
+---
 
-- Cross-cluster transfers support Redis Streams and RabbitMQ. RabbitMQ requires pre-provisioned helper queues and workers. Automatic application installation is Redis-only.
-- A message can be processed twice after a crash, so processing must be idempotent. The order is not kept.
-- Applications that use persistent/host volumes (other than `emptyDir`, `Secret`, and `ConfigMap`) or a custom service account are not installed in other clusters. Referenced Secrets and ConfigMaps are copied over mTLS with app-prefixed names and removed on `leave`.
-- Images must exist for the architecture of the other cluster.
-- Tested so far with up to three clusters (`k3s-pc`, `agx15`, and a third `kind` cluster) and two concurrent applications.
+## Current limits
 
-More detail is in [deploy/README.md](deploy/README.md).
+- **Brokers:** Supports Redis Streams and RabbitMQ (no Kafka yet). Automatic remote app installation (`--install-apps`)
+  is Redis Streams only; RabbitMQ requires pre-provisioned helper queues and workers.
+- **Delivery semantics:** At-least-once (a crash can cause duplicate processing, so workers should be idempotent); strict
+  global ordering is not preserved.
+- **Remote install constraints:** Workers using persistent/host volumes (other than `emptyDir`, `Secret`, and
+  `ConfigMap`) or custom ServiceAccounts are not installed remotely. Worker images must support the target cluster's
+  architecture.
+
+More technical details are in [deploy/README.md](deploy/README.md).
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
