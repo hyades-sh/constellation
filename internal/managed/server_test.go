@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/headscale"
 )
 
 func TestManagedMultiTenantIsolationAndLifecycle(t *testing.T) {

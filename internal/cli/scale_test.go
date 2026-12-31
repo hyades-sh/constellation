@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/kube"
 )
 
 func TestAllowedWorkers(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/headscale"
 )
 
 var sixDigits = regexp.MustCompile(`\b([0-9]{6})\b`)

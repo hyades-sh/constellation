@@ -1,8 +1,8 @@
 package cli
 
 import (
-	"github.com/kemalcanbora/constellation/internal/capacity"
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/kube"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"math"
 	"strings"

@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/kemalcanbora/constellation/internal/cli"
+	"github.com/hyades-sh/constellation/internal/cli"
 )
 
 func main() {

@@ -19,7 +19,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 )
 
 const (

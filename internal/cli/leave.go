@@ -9,7 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/kube"
 )
 
 func newLeaveCommand(opts *options) *cobra.Command {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 
-	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/capacity"
 )
 
 // Metrics are measured over the last control interval.

@@ -23,8 +23,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 
-	"github.com/kemalcanbora/constellation/internal/hub"
-	hubpb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
+	"github.com/hyades-sh/constellation/internal/hub"
+	hubpb "github.com/hyades-sh/constellation/internal/hub/hubpb"
 )
 
 func testCA(t *testing.T) credential {

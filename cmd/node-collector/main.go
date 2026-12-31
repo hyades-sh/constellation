@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/kemalcanbora/constellation/internal/nodecollector"
+	"github.com/hyades-sh/constellation/internal/nodecollector"
 )
 
 func main() {

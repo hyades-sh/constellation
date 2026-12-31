@@ -12,7 +12,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	pb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
+	pb "github.com/hyades-sh/constellation/internal/hub/hubpb"
 )
 
 // Server is the hub. It keeps only the last report of each cluster, so it can restart at any time.

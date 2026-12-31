@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/kube"
 )
 
 const profilerLoadPort = "7446"

@@ -18,10 +18,10 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/kemalcanbora/constellation/deploy"
-	"github.com/kemalcanbora/constellation/internal/headscale"
-	"github.com/kemalcanbora/constellation/internal/kube"
-	"github.com/kemalcanbora/constellation/internal/managed"
+	"github.com/hyades-sh/constellation/deploy"
+	"github.com/hyades-sh/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/managed"
 )
 
 const (
@@ -39,7 +39,7 @@ const (
 
 // DefaultImage is the official multi-arch Constellation container image used when
 // --image is not specified. Release builds stamp the exact tag via -ldflags -X.
-var DefaultImage = "ghcr.io/kemalcanbora/constellation:latest"
+var DefaultImage = "ghcr.io/hyades-sh/constellation:latest"
 
 // setup holds the flags of the commands that change a cluster.
 type setup struct {

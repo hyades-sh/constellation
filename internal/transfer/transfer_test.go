@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 )
 
 // These tests need a real Redis: CONSTELLATION_TEST_REDIS=localhost:6379 go test ./internal/transfer

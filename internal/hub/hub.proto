@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package constellation.hub.v1;
 
-option go_package = "github.com/kemalcanbora/constellation/internal/hub/hubpb";
+option go_package = "github.com/hyades-sh/constellation/internal/hub/hubpb";
 
 // Hub decides how much of each application's work goes to which cluster.
 service Hub {

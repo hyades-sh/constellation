@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"time"
 
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 	amqp "github.com/rabbitmq/amqp091-go"
 )
 

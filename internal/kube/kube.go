@@ -13,7 +13,7 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
-	"github.com/kemalcanbora/constellation/internal/measure"
+	"github.com/hyades-sh/constellation/internal/measure"
 )
 
 const gpuResource corev1.ResourceName = "nvidia.com/gpu"

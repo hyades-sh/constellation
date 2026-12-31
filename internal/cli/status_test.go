@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kemalcanbora/constellation/internal/hub"
+	"github.com/hyades-sh/constellation/internal/hub"
 )
 
 func TestPrintStatus(t *testing.T) {

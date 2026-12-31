@@ -9,7 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/kemalcanbora/constellation/internal/measure"
+	"github.com/hyades-sh/constellation/internal/measure"
 )
 
 // HostFit says whether more pods of a Deployment could be scheduled on a node now.

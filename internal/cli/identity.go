@@ -26,7 +26,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
-	hubpb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
+	hubpb "github.com/hyades-sh/constellation/internal/hub/hubpb"
 )
 
 // Every certificate names a role and, as its common name, a cluster.

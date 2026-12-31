@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"github.com/kemalcanbora/constellation/internal/arches"
-	"github.com/kemalcanbora/constellation/internal/capacity"
-	"github.com/kemalcanbora/constellation/internal/nodecollector"
+	"github.com/hyades-sh/constellation/internal/arches"
+	"github.com/hyades-sh/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/nodecollector"
 	"io"
 	"math"
 	"testing"

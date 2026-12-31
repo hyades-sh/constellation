@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/capacity"
 	"github.com/redis/go-redis/v9"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"

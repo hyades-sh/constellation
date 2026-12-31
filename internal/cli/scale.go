@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/kube"
 )
 
 const (

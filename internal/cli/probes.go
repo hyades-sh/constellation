@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/capacity"
-	"github.com/kemalcanbora/constellation/internal/nodecollector"
+	"github.com/hyades-sh/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/nodecollector"
 	core "k8s.io/api/core/v1"
 )
 

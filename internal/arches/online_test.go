@@ -1,7 +1,7 @@
 package arches
 
 import (
-	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/capacity"
 	"testing"
 )
 

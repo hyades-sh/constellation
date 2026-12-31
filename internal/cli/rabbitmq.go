@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/transfer"
+	"github.com/hyades-sh/constellation/internal/transfer"
 )
 
 // Read management statistics without consuming messages or changing acknowledgments.

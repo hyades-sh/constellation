@@ -11,7 +11,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 )
 
 // StreamPrefix starts the names of streams that hold work from other clusters. Such work is never

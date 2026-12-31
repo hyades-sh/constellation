@@ -34,7 +34,7 @@ jobs:
 
       - name: Cross-compile static Linux binaries (amd64 + arm64)
         run: |
-          LDFLAGS="-s -w -X github.com/kemalcanbora/constellation/internal/cli.DefaultImage=${{ steps.meta.outputs.full_image }}"
+          LDFLAGS="-s -w -X github.com/hyades-sh/constellation/internal/cli.DefaultImage=${{ steps.meta.outputs.full_image }}"
           mkdir -p dist/amd64 dist/arm64
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="${LDFLAGS}" -o dist/amd64/constellation ./cmd/constellation
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/arm64/constellation ./cmd/constellation
@@ -88,7 +88,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${TAG}"
-          LDFLAGS="-s -w -X github.com/kemalcanbora/constellation/internal/cli.DefaultImage=${IMAGE}"
+          LDFLAGS="-s -w -X github.com/hyades-sh/constellation/internal/cli.DefaultImage=${IMAGE}"
           mkdir -p release
           for pair in "darwin/arm64" "darwin/amd64" "linux/amd64" "linux/arm64"; do
             OS="${pair%/*}"

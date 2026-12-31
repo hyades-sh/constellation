@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/capacity"
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/kube"
 	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 )

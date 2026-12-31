@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package constellation.transfer.v1;
 
-option go_package = "github.com/kemalcanbora/constellation/internal/transfer/transferpb";
+option go_package = "github.com/hyades-sh/constellation/internal/transfer/transferpb";
 
 // Transfer carries queue messages from the agent of one cluster to the agent of another one.
 service Transfer {

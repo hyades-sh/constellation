@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kemalcanbora/constellation/internal/kube"
-	"github.com/kemalcanbora/constellation/internal/measure"
+	"github.com/hyades-sh/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/measure"
 )
 
 // showCluster reads the target cluster (read-only) and prints its nodes and Pending pods.

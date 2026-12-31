@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/arches"
-	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/arches"
+	"github.com/hyades-sh/constellation/internal/capacity"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 

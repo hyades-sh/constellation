@@ -16,7 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kemalcanbora/constellation/internal/hub"
+	"github.com/hyades-sh/constellation/internal/hub"
 )
 
 func newUICommand(opts *options) *cobra.Command {

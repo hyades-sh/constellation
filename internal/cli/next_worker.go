@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/capacity"
-	"github.com/kemalcanbora/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/kube"
 )
 
 // nextWorker is the answer to "is one more worker needed, and where would it help most?". Its plan

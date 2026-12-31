@@ -7,7 +7,7 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/kemalcanbora/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/headscale"
 )
 
 func newInitCommand(opts *options) *cobra.Command {

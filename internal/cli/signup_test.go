@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kemalcanbora/constellation/internal/managed"
+	"github.com/hyades-sh/constellation/internal/managed"
 )
 
 func TestRunSignupInteractiveCLI(t *testing.T) {

@@ -12,7 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kemalcanbora/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/headscale"
 )
 
 // joinToken holds all that a cluster needs to join. Whoever has it can join under this name.

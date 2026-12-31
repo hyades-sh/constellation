@@ -10,8 +10,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/kemalcanbora/constellation/internal/headscale"
-	"github.com/kemalcanbora/constellation/internal/managed"
+	"github.com/hyades-sh/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/managed"
 )
 
 func newSignupCommand() *cobra.Command {

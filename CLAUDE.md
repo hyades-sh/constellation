@@ -122,7 +122,7 @@ reference, read-only: `/Users/kcb/PycharmProjects/meridiana/packages/arches` (v0
 ### Repository
 ```
 CLAUDE.md
-go.mod                  module github.com/kemalcanbora/constellation (Go 1.26)
+go.mod                  module github.com/hyades-sh/constellation (Go 1.26)
 cmd/constellation/      CLI entry point
 internal/cli/           CLI commands (cobra), one file per command
 internal/kube/          connect like kubectl (--kubeconfig, --context), read nodes/pods (read-only)

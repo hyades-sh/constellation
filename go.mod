@@ -1,4 +1,4 @@
-module github.com/kemalcanbora/constellation
+module github.com/hyades-sh/constellation
 
 go 1.27.0
 

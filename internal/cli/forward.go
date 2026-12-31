@@ -18,8 +18,8 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	"github.com/kemalcanbora/constellation/internal/transfer"
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	"github.com/hyades-sh/constellation/internal/transfer"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 )
 
 const (

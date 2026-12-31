@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
+	pb "github.com/hyades-sh/constellation/internal/hub/hubpb"
 )
 
 func TestStatusIncludesNodesGPUsBrokerAndTimeline(t *testing.T) {

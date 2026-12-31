@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	pb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
+	pb "github.com/hyades-sh/constellation/internal/hub/hubpb"
 )
 
 // home is an application at its limit unless mayAdd > 0: 2 workers do 1000 messages/s.

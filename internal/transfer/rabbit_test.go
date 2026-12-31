@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"

@@ -170,8 +170,8 @@ The multi-cluster instructions below use Redis Streams.
 ## 1. Install (or build from source)
 
 Download the prebuilt CLI archive for macOS or Linux (`amd64` / `arm64`) from
-[GitHub Releases](https://github.com/kemalcanbora/constellation/releases). Prebuilt multi-arch container images are
-published at `ghcr.io/kemalcanbora/constellation:latest` and used automatically when `--image` is omitted.
+[GitHub Releases](https://github.com/hyades-sh/constellation/releases). Prebuilt multi-arch container images are
+published at `ghcr.io/hyades-sh/constellation:latest` and used automatically when `--image` is omitted.
 
 To build from source instead:
 
@@ -268,7 +268,7 @@ Any number of clusters can join in the same way.
   when the cluster has a default StorageClass (so queued work survives pod restarts), and falls back to `emptyDir` otherwise.
 - `--gpu-runtime-class` (e.g. `nvidia`): sets `runtimeClassName` on `constellation-profiler` so `nvidia-smi` live GPU
   utilization works on desktop/datacenter NVIDIA nodes where the NVIDIA runtime is not the cluster default.
-- `--image` defaults to the official multi-arch release image (`ghcr.io/kemalcanbora/constellation:latest`); pass `--image`
+- `--image` defaults to the official multi-arch release image (`ghcr.io/hyades-sh/constellation:latest`); pass `--image`
   only if you built a custom image.
 - The token file is secret. Whoever has it can join under that name; delete it right after `join`.
 - Want to test without touching a production app? See [examples/quickstart](examples/quickstart/README.md) for a 3-minute demo.

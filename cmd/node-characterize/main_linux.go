@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/nodecollector"
+	"github.com/hyades-sh/constellation/internal/nodecollector"
 )
 
 type profile struct{ work, wait int }

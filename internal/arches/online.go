@@ -5,7 +5,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/kemalcanbora/constellation/internal/capacity"
+	"github.com/hyades-sh/constellation/internal/capacity"
 )
 
 type onlineCapacity struct {

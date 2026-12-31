@@ -17,11 +17,11 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/kemalcanbora/constellation/internal/hub"
-	hubpb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
-	"github.com/kemalcanbora/constellation/internal/kube"
-	"github.com/kemalcanbora/constellation/internal/measure"
-	pb "github.com/kemalcanbora/constellation/internal/transfer/transferpb"
+	"github.com/hyades-sh/constellation/internal/hub"
+	hubpb "github.com/hyades-sh/constellation/internal/hub/hubpb"
+	"github.com/hyades-sh/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/measure"
+	pb "github.com/hyades-sh/constellation/internal/transfer/transferpb"
 )
 
 func newHubCommand() *cobra.Command {

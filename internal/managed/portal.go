@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/kemalcanbora/constellation/internal/headscale"
+	"github.com/hyades-sh/constellation/internal/headscale"
 )
 
 const (

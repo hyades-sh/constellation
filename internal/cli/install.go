@@ -17,9 +17,9 @@ import (
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
-	hubpb "github.com/kemalcanbora/constellation/internal/hub/hubpb"
-	"github.com/kemalcanbora/constellation/internal/kube"
-	"github.com/kemalcanbora/constellation/internal/transfer"
+	hubpb "github.com/hyades-sh/constellation/internal/hub/hubpb"
+	"github.com/hyades-sh/constellation/internal/kube"
+	"github.com/hyades-sh/constellation/internal/transfer"
 )
 
 const (
