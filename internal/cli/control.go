@@ -137,7 +137,7 @@ func newControlServeCommand() *cobra.Command {
 	cmd.Flags().StringVar(&listen, "listen", ":8090", "HTTP address to listen on")
 	cmd.Flags().StringVar(&hsInternal, "headscale-internal", "http://headscale:8080", "internal Headscale URL reachable by this server")
 	cmd.Flags().StringVar(&hsPublic, "headscale-public", "", "public https Headscale URL returned to customer Tailscale clients (required)")
-	cmd.Flags().StringVar(&controlPublic, "control-public", "", "public https URL of this control plane shown in portal and welcome emails (e.g. https://lupiso.com/constellation)")
+	cmd.Flags().StringVar(&controlPublic, "control-public", "", "public https URL of this control plane shown in signup output and welcome emails (e.g. https://mesh.hyades.sh)")
 	cmd.Flags().StringVar(&statePath, "state", "/var/lib/constellation-control/tenants.json", "path to persist hashed tenant tokens")
 	cmd.Flags().StringVar(&inviteCodesRaw, "invite-code", "", "comma-separated beta invite codes to enable the self-serve portal (default: $"+inviteCodeVariable+")")
 	cmd.Flags().StringVar(&emailFrom, "email-from", "Constellation <onboarding@resend.dev>", "From address used when sending Resend welcome emails")

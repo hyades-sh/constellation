@@ -22,7 +22,7 @@ type Client struct {
 }
 
 // NewClient constructs a Managed API client. baseURL may include a path prefix
-// (e.g. "https://lupiso.com/constellation" or "https://mesh.lupiso.com").
+// (e.g. "https://mesh.hyades.sh" or "https://example.com/constellation").
 func NewClient(baseURL, token string, httpClient *http.Client) (*Client, error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {

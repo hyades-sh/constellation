@@ -38,8 +38,8 @@ type Server struct {
 type Config struct {
 	Headscale       *headscale.Client
 	Store           *Store
-	HeadscalePublic string        // Public HTTPS URL Tailscale clients connect to, e.g. https://lupiso.com
-	ControlPublic   string        // Optional public HTTPS URL of this control plane, e.g. https://lupiso.com/constellation
+	HeadscalePublic string        // Public HTTPS URL Tailscale clients connect to, e.g. https://mesh.hyades.sh
+	ControlPublic   string        // Optional public HTTPS URL of this control plane, e.g. https://mesh.hyades.sh
 	AdminToken      string        // Required Bearer token for /v1/admin/* endpoints
 	InviteCodes     []string      // Non-empty enables invite-only self-serve portal on GET / and POST /v1/portal/signup
 	Mailer          Mailer        // Optional transactional mailer (e.g. ResendMailer)

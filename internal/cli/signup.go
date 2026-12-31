@@ -34,7 +34,7 @@ func newSignupCommand() *cobra.Command {
 			return runSignup(cmd.Context(), client, managedURL, email, tenant, inviteCode, cmd.InOrStdin(), cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().StringVar(&managedURL, "managed", "", "URL of the Constellation Managed control plane (required, e.g. https://lupiso.com/constellation)")
+	cmd.Flags().StringVar(&managedURL, "managed", "", "URL of the Constellation Managed control plane (required, e.g. https://mesh.hyades.sh)")
 	cmd.Flags().StringVar(&email, "email", "", "work email address (prompted if omitted)")
 	cmd.Flags().StringVar(&tenant, "tenant", "", "lowercase tenant name, e.g. acme (prompted if omitted)")
 	cmd.Flags().StringVar(&inviteCode, "invite-code", "", "beta invite code (prompted if omitted)")

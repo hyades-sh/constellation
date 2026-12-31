@@ -70,16 +70,16 @@ func TestPortalInviteCodeOTPResendAndRateLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mailer := NewResendMailer("re_test_key", "Constellation <noreply@lupiso.com>", resendSrv.URL, resendSrv.Client())
+	mailer := NewResendMailer("re_test_key", "Constellation <noreply@hyades.sh>", resendSrv.URL, resendSrv.Client())
 	srv, err := NewServer(Config{
 		Headscale:       hsClient,
 		Store:           store,
-		HeadscalePublic: "https://lupiso.com",
-		ControlPublic:   "https://lupiso.com/constellation",
+		HeadscalePublic: "https://mesh.hyades.sh",
+		ControlPublic:   "https://mesh.hyades.sh",
 		AdminToken:      "admin-tok",
 		InviteCodes:     []string{"BETA-42", "PARTNER-1"},
 		Mailer:          mailer,
-		NotifyEmail:     "owner@lupiso.com",
+		NotifyEmail:     "owner@hyades.sh",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -176,7 +176,7 @@ func TestPortalDisabledWithoutInviteCodes(t *testing.T) {
 	srv, err := NewServer(Config{
 		Headscale:       hsClient,
 		Store:           store,
-		HeadscalePublic: "https://lupiso.com",
+		HeadscalePublic: "https://mesh.hyades.sh",
 		AdminToken:      "admin",
 		KeyTTL:          time.Minute,
 	})

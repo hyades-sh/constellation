@@ -101,7 +101,7 @@ func TestManagedMultiTenantIsolationAndLifecycle(t *testing.T) {
 	srv, err := NewServer(Config{
 		Headscale:       hsClient,
 		Store:           store,
-		HeadscalePublic: "https://lupiso.com",
+		HeadscalePublic: "https://mesh.hyades.sh",
 		AdminToken:      adminToken,
 	})
 	if err != nil {
@@ -125,7 +125,7 @@ func TestManagedMultiTenantIsolationAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTenant beta: %v", err)
 	}
-	if !strings.HasPrefix(acmeCreated.Token, TokenPrefix) || acmeCreated.HeadscaleURL != "https://lupiso.com" || !acmeCreated.ACLChanged {
+	if !strings.HasPrefix(acmeCreated.Token, TokenPrefix) || acmeCreated.HeadscaleURL != "https://mesh.hyades.sh" || !acmeCreated.ACLChanged {
 		t.Fatalf("unexpected acme create response: %+v", acmeCreated)
 	}
 
@@ -159,7 +159,7 @@ func TestManagedMultiTenantIsolationAndLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("acme MintKey: %v", err)
 	}
-	if minted.Tenant != "acme" || minted.HeadscaleURL != "https://lupiso.com" || minted.PreAuthKey != "hskey-auth-for-user-1" {
+	if minted.Tenant != "acme" || minted.HeadscaleURL != "https://mesh.hyades.sh" || minted.PreAuthKey != "hskey-auth-for-user-1" {
 		t.Fatalf("unexpected minted key: %+v", minted)
 	}
 

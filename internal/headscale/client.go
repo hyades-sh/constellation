@@ -83,7 +83,7 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("headscale %s %s: status %d: %s", e.Method, e.Path, e.Status, msg)
 }
 
-// New creates a Headscale API client for baseURL (e.g. "https://lupiso.com").
+// New creates a Headscale API client for baseURL (e.g. "https://mesh.hyades.sh").
 func New(baseURL, apiKey string, httpClient *http.Client) (*Client, error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {

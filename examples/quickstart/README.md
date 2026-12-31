@@ -11,12 +11,13 @@ Streams in namespace `constellation-demo`:
 
 ## 1. Connect your two clusters
 
-Using a Managed control plane token (`CONSTELLATION_TOKEN`):
+Sign up for an isolated beta tenant (or use an existing `CONSTELLATION_TOKEN`):
 
 ```sh
+constellation signup --managed https://mesh.hyades.sh
 export CONSTELLATION_TOKEN="cst_..."
 
-constellation --context cluster-1 init --managed https://lupiso.com/constellation
+constellation --context cluster-1 init --managed https://mesh.hyades.sh
 constellation --context cluster-1 token --name cluster-1 --out cluster-1.token
 constellation --context cluster-1 token --name cluster-2 --out cluster-2.token
 

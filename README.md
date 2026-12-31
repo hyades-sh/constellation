@@ -95,8 +95,9 @@ Key observations:
    waits and what the workers can do, and picks a number of workers. It uses two models that are already trained and come
    with the agent. The measured capacity is the safety net, so that it does not pick too few. If the agent already knows
    from its measurements which workers on which nodes are enough, it takes exactly those.
-3. **Share.** Every ten seconds the agents report to the hub, one small program in one of the clusters. If a cluster cannot
-   do its work even with more workers, the hub decides how much leaves and where it goes.
+3. **Share.** Every five seconds (configurable with `--round`) the agents report to the hub, one small program in one
+   of the clusters. If a cluster cannot do its work even with more workers, the hub decides how much leaves and where it
+   goes.
 4. **Move.** The agents send the messages directly to each other, encrypted. The hub never sees them. A message leaves
    its first queue only after the other cluster has saved it.
 
@@ -161,21 +162,25 @@ The multi-cluster instructions below use Redis Streams.
 
 - Two or more Kubernetes clusters, and `kubectl` access to each of them.
 - An application that reads a Redis Stream (or RabbitMQ queue) and acknowledges each message.
-- Either a **Managed Constellation control plane token** (`CONSTELLATION_TOKEN`, no Headscale setup needed) **or** your
-  own [Headscale](https://headscale.net) server reachable by HTTPS. The clusters do not have to reach each other directly.
-- An image registry that the clusters can pull from.
-- Go 1.27 and Docker, to build.
+- Either a **Managed Constellation control plane token** (`CONSTELLATION_TOKEN` via `constellation signup`, no Headscale
+  setup needed) **or** your own [Headscale](https://headscale.net) server reachable by HTTPS. The clusters do not have to
+  reach each other directly.
+- Optional (only if building custom images from source): Go 1.27, Docker, and an image registry.
 
-## 1. Build
+## 1. Install (or build from source)
 
-The command line tool:
+Download the prebuilt CLI archive for macOS or Linux (`amd64` / `arm64`) from
+[GitHub Releases](https://github.com/kemalcanbora/constellation/releases). Prebuilt multi-arch container images are
+published at `ghcr.io/kemalcanbora/constellation:latest` and used automatically when `--image` is omitted.
+
+To build from source instead:
 
 ```sh
 go build -o bin/constellation ./cmd/constellation
 export PATH="$PWD/bin:$PATH"
 ```
 
-The image. Set `ARCH` to `amd64` or `arm64`, as your nodes are:
+Custom container image (set `ARCH` to `amd64` or `arm64`):
 
 ```sh
 export IMAGE=registry.example.com/constellation-agent:v1 ARCH=amd64
@@ -200,7 +205,7 @@ ACL) or **Self-Hosted** (your own Headscale server).
    prints your one-time `CONSTELLATION_TOKEN`):
 
 ```sh
-constellation signup --managed https://mesh.example.com/constellation
+constellation signup --managed https://mesh.hyades.sh
 ```
 
    *(Alternatively, an operator can issue a token directly via `constellation control tenant create`.)* This token can only
@@ -210,7 +215,7 @@ constellation signup --managed https://mesh.example.com/constellation
 
 ```sh
 export CONSTELLATION_TOKEN="cst_..."
-constellation --context cluster-1 init --managed https://mesh.example.com/constellation --image "$IMAGE"
+constellation --context cluster-1 init --managed https://mesh.hyades.sh
 ```
 
 The CLI fetches your tenant's Headscale URL, verifies your isolated ACL (`tcp:7443` and `tcp:7444` only within your
@@ -389,8 +394,8 @@ policy:
 constellation control serve \
   --listen=:8090 \
   --headscale-internal=http://headscale:8080 \
-  --headscale-public=https://mesh.example.com \
-  --control-public=https://mesh.example.com/constellation \
+  --headscale-public=https://mesh.hyades.sh \
+  --control-public=https://mesh.hyades.sh \
   --state=/var/lib/constellation-control/tenants.json
 ```
 

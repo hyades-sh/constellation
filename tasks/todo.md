@@ -69,7 +69,11 @@
       `/v1/admin/*` returning 404) + `k3s-pc` (27 Dec 2026: `init --managed` -> `token` -> `join` -> `clusters` -> cross-tenant
       IP guard `deleted: 0` -> `leave --hub` auto-deleted both hub `100.64.0.1` and agent `100.64.0.2` from Headscale).
 - [ ] Optional mirror flags for Tailscale/Redis images and 5 s default hub round.
-- [ ] The change to the web server of lupiso.com is only in the running container. It is lost when that is created anew.
+- [x] Standalone `https://mesh.hyades.sh` production stack (replaced `lupiso.com` nginx container with standalone
+      `hyades-caddy` automatic Let's Encrypt HTTPS + `headscale:0.29.9` + `constellation-control` + Resend
+      `noreply@hyades.sh` on dedicated `hyades_net`). Verified live on 31 Dec 2026: `constellation signup --managed
+      https://mesh.hyades.sh` (6-digit OTP from `noreply@hyades.sh`) -> `init` -> `token` -> `join` -> `clusters` ->
+      `leave --hub` (auto-deleted both Headscale nodes on `k3s-pc` in 39 s).
 - [ ] Kafka.
 - [ ] Capacity forecasts for placements that were never seen, and for other kinds of applications than the test one.
 - [ ] Not now (owner, 24 Dec 2026): Redis waits for the disk after every write (appendfsync always). When the SSD of agx13

@@ -40,8 +40,8 @@ func TestRunSignupInteractiveCLI(t *testing.T) {
 				Tenant:       "acme",
 				Email:        "alice@acme.io",
 				Token:        "cst_cli_verified_token",
-				HeadscaleURL: "https://lupiso.com",
-				ControlURL:   "https://lupiso.com/constellation",
+				HeadscaleURL: "https://mesh.hyades.sh",
+				ControlURL:   "https://mesh.hyades.sh",
 				EmailSent:    true,
 			})
 		default:
@@ -65,7 +65,7 @@ func TestRunSignupInteractiveCLI(t *testing.T) {
 		"Invalid code (2 attempt(s) remaining).",
 		`Tenant "acme" is ready`,
 		"cst_cli_verified_token",
-		"init --managed https://lupiso.com/constellation",
+		"init --managed https://mesh.hyades.sh",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("output missing %q:\n%s", want, got)
