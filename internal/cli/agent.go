@@ -415,6 +415,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 	}
 	var model *arches.Arches
 	var revision string
+	var modelMaxPods int
 	var samples []reading
 	// Capacity is learned from completion intervals on every 1 s tick,
 	// keyed by the exact current pods, nodes, Redis and batch.
@@ -462,13 +463,21 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 			fail(err)
 			continue
 		}
-		if model == nil || revision != s.Revision {
-			model, err = arches.NewOnline(a.bundle, arches.Options{Policy: arches.PolicyFixed, FixedBatch: o.groupBatch, SLOMS: float64(slo) / float64(time.Millisecond), DrainSeconds: drainWindow(slo)})
+		wantMaxPods := max(spec.MaxReplicas, s.Ready, a.bundle.MaxPods)
+		if model == nil || revision != s.Revision || modelMaxPods < wantMaxPods {
+			model, err = arches.NewOnline(a.bundle, arches.Options{
+				Policy:       arches.PolicyFixed,
+				FixedBatch:   o.groupBatch,
+				MaxPods:      wantMaxPods,
+				SLOMS:        float64(slo) / float64(time.Millisecond),
+				DrainSeconds: drainWindow(slo),
+			})
 			if err != nil {
 				fail(err)
 				return
 			}
 			revision = s.Revision
+			modelMaxPods = wantMaxPods
 			samples = nil
 			if saved != nil && saved.Revision == revision && model.Restore(saved.Model) == nil {
 				log.Printf("%s restored capacity checkpoint", name)
@@ -523,26 +532,17 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 			// that the workers can already take.
 			m.IncomingMsgS = max(m.IncomingMsgS, a.hub.load(spec.app(obj), spec.foreign()))
 		}
-		archesReplicas := 0 // 0: outside the policy range
-		if s.Ready <= a.bundle.MaxPods && spec.MinReplicas <= a.bundle.MaxPods {
-			d, err := model.Decide(m)
-			if err != nil {
-				fail(err)
-				continue
-			}
-			status["recommendedBatch"] = d.BatchSize
-			archesReplicas = min(spec.MaxReplicas, max(spec.MinReplicas, d.Pods))
-			status["archesReplicas"] = archesReplicas
-			// archesReplicas is the larger of these two, within the Consumer's limits.
-			status["expertReplicas"], status["floorReplicas"] = d.ProposedPods, d.FloorPods
-			saved = &savedCapacity{revision, model.Checkpoint()}
-		} else {
-			status["message"] = "Profiling beyond the policy range. No replica recommendation."
-			if estOK {
-				status["capacityMsgPerSec"] = estRate
-				status["phase"] = "Observing"
-			}
+		d, err := model.Decide(m)
+		if err != nil {
+			fail(err)
+			continue
 		}
+		status["recommendedBatch"] = d.BatchSize
+		archesReplicas := min(spec.MaxReplicas, max(spec.MinReplicas, d.Pods))
+		status["archesReplicas"] = archesReplicas
+		// archesReplicas is the larger of these two, within the Consumer's limits.
+		status["expertReplicas"], status["floorReplicas"] = d.ProposedPods, d.FloorPods
+		saved = &savedCapacity{revision, model.Checkpoint()}
 		status["placement"] = s.Nodes
 		measured := estRate
 		behind := m.Saturated && model.Waiting(m)
@@ -580,8 +580,6 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 			next = skipNextWorker("needs queue.dedicatedDeployment to know the Redis CPU budget")
 		case behind && measured <= 0:
 			next = skipNextWorker("messages wait but none complete")
-		case s.Ready > a.bundle.MaxPods:
-			next = skipNextWorker("beyond the policy range of %d replicas", a.bundle.MaxPods)
 		default:
 			reports := reportsFor(latest, s, time.Now())
 			workerFit := fit
@@ -609,7 +607,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 				}
 			}
 			next = planNextWorker(strings.Split(s.Nodes, ","), s, h, reports, workerFit, measured, required,
-				planLimits{min: spec.MinReplicas, max: min(spec.MaxReplicas, a.bundle.MaxPods), settled: peak, waiting: model.Waiting(m)})
+				planLimits{min: spec.MinReplicas, max: spec.MaxReplicas, settled: peak, waiting: model.Waiting(m)})
 		}
 		status["nextWorker"] = next
 		if clustered && a.hub != nil {
@@ -633,7 +631,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 				for _, h := range fit.Hosts {
 					app.Fits += int32(h.Room)
 				}
-				app.MayAdd = int32(max(0, min(spec.MaxReplicas, a.bundle.MaxPods)-s.Ready))
+				app.MayAdd = int32(max(0, spec.MaxReplicas-s.Ready))
 			}
 			a.hub.measured(name, app)
 		}
@@ -662,7 +660,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 			var profile capacity.PlacementProfile
 			if err := json.Unmarshal(data, &profile); err != nil {
 				log.Printf("%s invalid profile: %v", name, err)
-			} else if !spec.ExclusiveGPU && status["profileState"] != "Ready" && status["profileState"] != "Fitted" && s.Ready <= a.bundle.MaxPods && profile.Revision == s.Revision && profile.RedisNode != "" && profile.RedisNode == s.redisNode && profile.Batch == s.batch && profile.Quota == s.quota {
+			} else if !spec.ExclusiveGPU && status["profileState"] != "Ready" && status["profileState"] != "Fitted" && profile.Revision == s.Revision && profile.RedisNode != "" && profile.RedisNode == s.redisNode && profile.Batch == s.batch && profile.Quota == s.quota {
 				if rate, err := profile.Rate(strings.Split(s.Nodes, ",")); err == nil {
 					status["forecastMsgPerSec"] = rate
 					delete(status, "profileMessage")
@@ -676,7 +674,7 @@ func (a agent) observe(ctx context.Context, obj *unstructured.Unstructured, rout
 		} else if !os.IsNotExist(readErr) {
 			log.Printf("%s profile: %v", name, readErr)
 		}
-		if v, ok := model.EstimatedCapacity(s.batch, s.Ready); ok && spec.MinReplicas <= a.bundle.MaxPods {
+		if v, ok := model.EstimatedCapacity(s.batch, s.Ready); ok {
 			status["capacityMsgPerSec"] = v
 			status["phase"] = "Observing"
 		}

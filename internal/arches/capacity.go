@@ -13,8 +13,12 @@ type Capacity struct {
 }
 
 func (c Capacity) check(maxPods int) error {
-	if len(c.Table) != len(BatchSizes) {
-		return fmt.Errorf("capacity table has %d rows, expected %d", len(c.Table), len(BatchSizes))
+	return c.checkSize(len(BatchSizes), maxPods)
+}
+
+func (c Capacity) checkSize(rows, maxPods int) error {
+	if len(c.Table) != rows {
+		return fmt.Errorf("capacity table has %d rows, expected %d", len(c.Table), rows)
 	}
 	for i, row := range c.Table {
 		if len(row) != maxPods+1 {

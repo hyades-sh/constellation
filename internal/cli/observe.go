@@ -167,7 +167,7 @@ func (b redisBroker) sample(ctx context.Context, s reading) (reading, error) {
 		return s, err
 	}
 	s.batch, err = batch.Int()
-	if err != nil || !slices.Contains(arches.BatchSizes, s.batch) {
+	if err != nil || s.batch < 1 {
 		return s, fmt.Errorf("invalid batch %q", batch.Val())
 	}
 	// TestApp and the router atomically delete each ACKed message.
@@ -251,8 +251,8 @@ func windowMetrics(samples []reading) (arches.Metrics, bool) {
 }
 
 func (o observer) run(cmd *cobra.Command, opts *options) error {
-	if o.groupBatch != 0 && !slices.Contains(arches.BatchSizes, o.groupBatch) {
-		return fmt.Errorf("--stream-batch must be one of %v", arches.BatchSizes)
+	if o.groupBatch < 0 {
+		return fmt.Errorf("--stream-batch must be >= 1")
 	}
 	if o.characterize && !o.auto {
 		return fmt.Errorf("--characterize requires --auto-profile")

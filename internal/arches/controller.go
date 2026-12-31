@@ -3,6 +3,7 @@ package arches
 import (
 	"fmt"
 	"math/rand/v2"
+	"slices"
 
 	"github.com/hyades-sh/constellation/internal/capacity"
 )
@@ -45,7 +46,8 @@ const (
 
 // Options of the controller; zero values mean the defaults of the paper.
 type Options struct {
-	FixedBatch   int                      // constrain the capacity floor to a fixed consumer batch
+	FixedBatch   int                      // constrain the capacity floor to a fixed consumer batch (any integer >= 1)
+	MaxPods      int                      // maximum replicas for online capacity tracking (default: bundle.MaxPods)
 	Profiles     map[int]capacity.Profile // optional worker placement by batch size
 	Policy       string                   // PolicyLearned (default) or PolicyFixed
 	StepSeconds  float64                  // control interval, default 5
@@ -61,12 +63,28 @@ type Options struct {
 type Arches struct {
 	online   *onlineCapacity
 	bundle   *Bundle
+	batches  []int
+	maxPods  int
 	capacity Capacity
 	opts     Options
 	policy   selectionPolicy
 	contexts *contextClassifier
 	peaks    *peakTracker
 	previous *Decision
+}
+
+func batchList(fixedBatch int) []int {
+	if fixedBatch <= 0 || slices.Contains(BatchSizes, fixedBatch) {
+		return BatchSizes
+	}
+	return append(slices.Clone(BatchSizes), fixedBatch)
+}
+
+func resolveMaxPods(b *Bundle, optMax int) int {
+	if optMax > 0 {
+		return max(b.MinPods, optMax)
+	}
+	return b.MaxPods
 }
 
 // New returns a controller for this app and cluster. Capacity{} enables online learning.
@@ -77,7 +95,9 @@ func New(b *Bundle, c Capacity, opts Options) (*Arches, error) {
 	return newController(b, c, opts)
 }
 func newController(b *Bundle, c Capacity, opts Options) (*Arches, error) {
-	if err := c.check(b.MaxPods); err != nil {
+	batches := batchList(opts.FixedBatch)
+	maxPods := resolveMaxPods(b, opts.MaxPods)
+	if err := c.checkSize(len(batches), maxPods); err != nil {
 		return nil, err
 	}
 	def := func(v *float64, d float64) {
@@ -94,7 +114,7 @@ func newController(b *Bundle, c Capacity, opts Options) (*Arches, error) {
 	if opts.Policy == "" {
 		opts.Policy = PolicyLearned
 	}
-	a := &Arches{bundle: b, capacity: c, opts: opts,
+	a := &Arches{bundle: b, batches: batches, maxPods: maxPods, capacity: c, opts: opts,
 		contexts: newContextClassifier(opts.StepSeconds, opts.StableCV, opts.QueueBacklog),
 		peaks:    newPeakTracker(opts.StepSeconds)}
 	switch opts.Policy {
@@ -104,7 +124,7 @@ func newController(b *Bundle, c Capacity, opts Options) (*Arches, error) {
 		if opts.Rand == nil {
 			opts.Rand = rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))
 		}
-		a.policy = newLearnedPolicy(b.MaxPods, opts.SLOMS, opts.Rand)
+		a.policy = newLearnedPolicy(maxPods, opts.SLOMS, opts.Rand)
 	default:
 		return nil, fmt.Errorf("unknown policy %q; use %q or %q", opts.Policy, PolicyLearned, PolicyFixed)
 	}
@@ -122,31 +142,38 @@ func (a *Arches) Decide(m Metrics) (Decision, error) {
 	context := a.contexts.update(m.IncomingMsgS, m.Backlog)
 	expert, reason := a.policy.choose(context, m)
 
-	obs := observation(m, peak1m, peak5m, a.bundle.MaxPods)
+	b := a.bundle
+	mObs := m
+	if mObs.ReadyPods > b.MaxPods {
+		mObs.ReadyPods = b.MaxPods
+	}
+	if mObs.DesiredPods > b.MaxPods {
+		mObs.DesiredPods = b.MaxPods
+	}
+	if maxB := slices.Max(BatchSizes); mObs.BatchSize > maxB {
+		mObs.BatchSize = maxB
+	}
+	obs := observation(mObs, peak1m, peak5m, b.MaxPods)
 	var podsIndex, batchIndex int
 	if expert == ExpertPPO {
-		podsIndex, batchIndex = a.bundle.ppoPropose(obs)
+		podsIndex, batchIndex = b.ppoPropose(obs)
 	} else {
-		podsIndex, batchIndex = a.bundle.treePropose(obs)
+		podsIndex, batchIndex = b.treePropose(obs)
 	}
-	if a.opts.FixedBatch != 0 {
-		for i, v := range BatchSizes {
-			if v == a.opts.FixedBatch {
-				batchIndex = i
-				break
-			}
+	if a.opts.FixedBatch > 0 {
+		if idx := slices.Index(a.batches, a.opts.FixedBatch); idx >= 0 {
+			batchIndex = idx
 		}
 	}
-	b := a.bundle
-	proposed := min(max(podsIndex+b.MinPods, b.MinPods), b.MaxPods)
+	proposed := min(max(podsIndex+b.MinPods, b.MinPods), min(b.MaxPods, a.maxPods))
 	var floor int
 	if a.online != nil {
 		floor = a.onlineFloor(m, batchIndex)
 	} else {
 		floor = a.floor(m.IncomingMsgS, m.Backlog, batchIndex)
 	}
-	pods := max(proposed, floor)
-	d := Decision{Pods: pods, BatchSize: BatchSizes[batchIndex], BatchIndex: batchIndex, Expert: expert,
+	pods := min(max(proposed, floor), a.maxPods)
+	d := Decision{Pods: pods, BatchSize: a.batches[batchIndex], BatchIndex: batchIndex, Expert: expert,
 		Context: context, ProposedPods: proposed, FloorPods: floor, FloorRaised: pods > proposed, Reason: reason}
 	a.previous = &d
 	return d, nil
@@ -165,12 +192,12 @@ func (a *Arches) need(incoming, backlog float64) float64 {
 func (a *Arches) floor(incoming, backlog float64, batchIndex int) int {
 	need := a.need(incoming, backlog)
 	row := a.capacity.Table[batchIndex]
-	for n := a.bundle.MinPods; n <= a.bundle.MaxPods; n++ {
+	for n := a.bundle.MinPods; n <= a.maxPods; n++ {
 		if row[n] >= need {
 			return n
 		}
 	}
-	return a.bundle.MaxPods
+	return a.maxPods
 }
 
 // State returns what the learned policy has learned (nil for the fixed rule).

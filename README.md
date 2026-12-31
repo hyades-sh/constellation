@@ -200,7 +200,7 @@ kubectl --context cluster-1 -n my-app apply -f consumer.yaml
 |---|---|
 | `mode` | `Auto` scales workers automatically; `Observe` (default) only reports recommendations without changing replicas |
 | `deployment` | Target worker Deployment (omit `replicas`, and do not attach HPA or KEDA to it) |
-| `batchSize` | Messages a worker reads per batch (`1`, `5`, `10`, or `20`) |
+| `batchSize` | Messages a worker reads per batch (any integer ≥ 1) |
 | `slo` | Target end-to-end time from queue entry to completion |
 | `queue.dedicatedDeployment` | Set if Redis is dedicated to this application; otherwise omit |
 | `queue.secretRef` / `queue.tls` | Optional Secret (`password`, optional `username`, `ca.crt`) and TLS toggle for Redis |

@@ -23,7 +23,7 @@ func (a *Arches) Checkpoint() Checkpoint {
 
 // Restore initializes a fresh online controller.
 func (a *Arches) Restore(c Checkpoint) error {
-	if err := (Capacity{Table: c.Table}).check(a.bundle.MaxPods); err != nil {
+	if err := (Capacity{Table: c.Table}).checkSize(len(a.batches), a.maxPods); err != nil {
 		return err
 	}
 	a.capacity.Table = cloneTable(c.Table)

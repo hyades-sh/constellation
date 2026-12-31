@@ -354,7 +354,7 @@ func (in *installer) tend(ctx context.Context, st *installed) (*hubpb.App, error
 	if have != nil {
 		app.Fits += int32(have.Replicas) // those have their place already
 	}
-	app.MayAdd, app.Share = int32(min(spec.Remote.MaxReplicas, in.a.bundle.MaxPods)), st.fit.Share
+	app.MayAdd, app.Share = int32(spec.Remote.MaxReplicas), st.fit.Share
 	return app, nil
 }
 

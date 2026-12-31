@@ -21,16 +21,18 @@ type onlineCapacity struct {
 
 // NewOnline starts with no offline measurements. Use one controller per app and cluster.
 func NewOnline(b *Bundle, opts Options) (*Arches, error) {
-	c := Capacity{Table: make([][]float64, len(BatchSizes))}
+	batches := batchList(opts.FixedBatch)
+	maxPods := resolveMaxPods(b, opts.MaxPods)
+	c := Capacity{Table: make([][]float64, len(batches))}
 	o := &onlineCapacity{
-		profiles: make([][]float64, len(BatchSizes)),
-		demand:   make([]capacity.Demand, len(BatchSizes)),
-		active:   make([]bool, len(BatchSizes)),
-		samples:  make([][][]float64, len(BatchSizes)),
+		profiles: make([][]float64, len(batches)),
+		demand:   make([]capacity.Demand, len(batches)),
+		active:   make([]bool, len(batches)),
+		samples:  make([][][]float64, len(batches)),
 	}
 	for i := range c.Table {
-		c.Table[i] = make([]float64, b.MaxPods+1)
-		o.samples[i] = make([][]float64, b.MaxPods+1)
+		c.Table[i] = make([]float64, maxPods+1)
+		o.samples[i] = make([][]float64, maxPods+1)
 	}
 	a, err := newController(b, c, opts)
 	if err != nil {
@@ -47,8 +49,8 @@ func NewOnline(b *Bundle, opts Options) (*Arches, error) {
 
 // EstimatedCapacity reports measured messages/s, never extrapolating to unseen batch and replica combinations.
 func (a *Arches) EstimatedCapacity(batch, pods int) (float64, bool) {
-	i := slices.Index(BatchSizes, batch)
-	if i < 0 || pods < 1 || pods > a.bundle.MaxPods {
+	i := slices.Index(a.batches, batch)
+	if i < 0 || pods < 1 || pods > a.maxPods {
 		return 0, false
 	}
 	v := a.capacity.Table[i][pods]
@@ -58,8 +60,8 @@ func (a *Arches) EstimatedCapacity(batch, pods int) (float64, bool) {
 // ForecastCapacity estimates a candidate placement separately from measured capacity.
 func (a *Arches) ForecastCapacity(batch, pods int) (float64, bool) {
 	o := a.online
-	i := slices.Index(BatchSizes, batch)
-	if o == nil || i < 0 || pods < 1 || pods > a.bundle.MaxPods {
+	i := slices.Index(a.batches, batch)
+	if o == nil || i < 0 || pods < 1 || pods > a.maxPods {
 		return 0, false
 	}
 	var rate float64
@@ -93,8 +95,9 @@ func (a *Arches) waitMS(m Metrics) float64 {
 // messages in flight go up and down in every interval.
 func (a *Arches) onlineFloor(m Metrics, target int) int {
 	o, b := a.online, a.bundle
+	maxPods := a.maxPods
 	n := m.ReadyPods
-	i := slices.Index(BatchSizes, m.BatchSize)
+	i := slices.Index(a.batches, m.BatchSize)
 	rate := m.CompletedMsgS
 	clear(o.active)
 	if m.Redis != nil && (m.Redis.Scope != o.scope || m.Redis.Quota != o.quota) {
@@ -106,7 +109,7 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 		}
 	}
 	if m.CapacityMsgS != nil {
-		if i >= 0 && n >= b.MinPods && n <= b.MaxPods && n == m.DesiredPods {
+		if i >= 0 && n >= b.MinPods && n <= maxPods && n == m.DesiredPods {
 			if m.Saturated && m.Redis != nil {
 				o.active[i] = o.demand[i].Observe(n, *m.Redis)
 			}
@@ -120,7 +123,7 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 				a.capacity.Table[i][n] = capRate
 			}
 		}
-	} else if m.Saturated && i >= 0 && n >= b.MinPods && n <= b.MaxPods && n == m.DesiredPods && rate > 0 && !math.IsInf(rate, 0) {
+	} else if m.Saturated && i >= 0 && n >= b.MinPods && n <= maxPods && n == m.DesiredPods && rate > 0 && !math.IsInf(rate, 0) {
 		// A sharp drop in a busy interval makes the old estimate unsafe.
 		// Discard pre-drop samples so a single rebound cannot undo the drop.
 		const dropFraction = 0.20
@@ -148,7 +151,7 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 	}
 	growing := o.seen && m.Backlog > o.lastBacklog && a.Waiting(m)
 	o.lastBacklog, o.seen = m.Backlog, true
-	current := min(b.MaxPods, max(b.MinPods, n, m.DesiredPods))
+	current := min(maxPods, max(b.MinPods, n, m.DesiredPods))
 	need := a.RequiredRate(m)
 	if need == 0 {
 		return b.MinPods
@@ -156,17 +159,17 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 	floor := current
 	currentRate := a.capacity.Table[target][current]
 	if currentRate == 0 && len(o.profiles[target]) > current {
-		currentRate, _ = a.ForecastCapacity(BatchSizes[target], current)
+		currentRate, _ = a.ForecastCapacity(a.batches[target], current)
 	}
 	if currentRate > 0 && currentRate < need && n == m.DesiredPods {
-		floor = min(current+1, b.MaxPods)
+		floor = min(current+1, maxPods)
 	}
-	for p := b.MinPods; p <= b.MaxPods; p++ {
+	for p := b.MinPods; p <= maxPods; p++ {
 		v := a.capacity.Table[target][p]
 		// Use forecasts only for unmeasured scale-up candidates. Never stack
 		// a prediction on a pending scale or replace a measured cell.
 		if v == 0 && p > current && n == m.DesiredPods && floor > current {
-			v, _ = a.ForecastCapacity(BatchSizes[target], p)
+			v, _ = a.ForecastCapacity(a.batches[target], p)
 		}
 		if v >= need {
 			floor = p
@@ -177,7 +180,7 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 	if m.Backlog > 0 && (growing || m.OldestAgeMS >= a.opts.SLOMS/(1+a.opts.Margin)) {
 		floor = max(floor, current)
 		if n == m.DesiredPods {
-			floor = max(floor, min(current+1, b.MaxPods))
+			floor = max(floor, min(current+1, maxPods))
 		}
 	}
 	return floor
@@ -185,11 +188,11 @@ func (a *Arches) onlineFloor(m Metrics, target int) int {
 
 // SetProfile replaces the model for one batch without overwriting observations.
 func (a *Arches) SetProfile(batch int, p capacity.Profile) error {
-	i := slices.Index(BatchSizes, batch)
+	i := slices.Index(a.batches, batch)
 	if a.online == nil || i < 0 {
 		return fmt.Errorf("invalid online profile batch %d", batch)
 	}
-	rates, err := p.Rates(a.bundle.MaxPods)
+	rates, err := p.Rates(a.maxPods)
 	if err != nil {
 		return fmt.Errorf("batch %d: %w", batch, err)
 	}
@@ -199,7 +202,7 @@ func (a *Arches) SetProfile(batch int, p capacity.Profile) error {
 
 // ClearProfile disables a stale placement estimate.
 func (a *Arches) ClearProfile(batch int) {
-	if i := slices.Index(BatchSizes, batch); i >= 0 && a.online != nil {
+	if i := slices.Index(a.batches, batch); i >= 0 && a.online != nil {
 		a.online.profiles[i] = nil
 	}
 }

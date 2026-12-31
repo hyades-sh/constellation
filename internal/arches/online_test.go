@@ -290,3 +290,67 @@ func TestOnlineIntervalCapacity(t *testing.T) {
 		t.Fatal("slowdown did not invalidate other pod count cell")
 	}
 }
+
+func TestOnlineArbitraryMaxPodsAndBatchSize(t *testing.T) {
+	b := loadBundle(t)
+	a, err := NewOnline(b, Options{Policy: PolicyFixed, FixedBatch: 4, MaxPods: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Learn capacities above the legacy 8-pod pretrained limit with a non-legacy batchSize (4).
+	for pods := 8; pods <= 12; pods++ {
+		capRate := float64(pods) * 100.0
+		d, err := a.Decide(Metrics{
+			ReadyPods:     pods,
+			DesiredPods:   pods,
+			BatchSize:     4,
+			Saturated:     true,
+			IncomingMsgS:  1400, // needs > 1540/s with 10% margin
+			CompletedMsgS: capRate,
+			CapacityMsgS:  &capRate,
+			Backlog:       50,
+		})
+		if err != nil {
+			t.Fatalf("pods=%d: %v", pods, err)
+		}
+		if d.BatchSize != 4 {
+			t.Fatalf("pods=%d: batch = %d, want 4", pods, d.BatchSize)
+		}
+		if d.Pods != pods+1 {
+			t.Fatalf("pods=%d: got %d pods, want %d (must scale beyond 8)", pods, d.Pods, pods+1)
+		}
+		if got, ok := a.EstimatedCapacity(4, pods); !ok || got != capRate {
+			t.Fatalf("EstimatedCapacity(4, %d) = %v (%v), want %v", pods, got, ok, capRate)
+		}
+	}
+
+	// Checkpoint and restore must preserve arbitrary batchSize and >8 pod capacities.
+	cp := a.Checkpoint()
+	restored, err := NewOnline(b, Options{Policy: PolicyFixed, FixedBatch: 4, MaxPods: 16})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.Restore(cp); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if got, ok := restored.EstimatedCapacity(4, 12); !ok || got != 1200 {
+		t.Fatalf("restored EstimatedCapacity(4, 12) = %v (%v), want 1200", got, ok)
+	}
+
+	// When traffic drops, scales cleanly back down from 12 pods to 9 (10*100 >= 950*1.1=1045 -> 11).
+	d, err := restored.Decide(Metrics{
+		ReadyPods:     12,
+		DesiredPods:   12,
+		BatchSize:     4,
+		IncomingMsgS:  950,
+		CompletedMsgS: 950,
+		Backlog:       0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Pods != 11 {
+		t.Fatalf("scale down from 12: got %d pods, want 11", d.Pods)
+	}
+}

@@ -69,6 +69,13 @@
       `/v1/admin/*` returning 404) + `k3s-pc` (27 Dec 2026: `init --managed` -> `token` -> `join` -> `clusters` -> cross-tenant
       IP guard `deleted: 0` -> `leave --hub` auto-deleted both hub `100.64.0.1` and agent `100.64.0.2` from Headscale).
 - [ ] Optional mirror flags for Tailscale/Redis images and 5 s default hub round.
+- [x] Removed legacy 8-pod and `{1, 5, 10, 20}` batch-size ceilings: `arches.Options.MaxPods` and dynamic batch row in
+      `internal/arches/{controller,online,capacity,checkpoint}.go`, removed `bundle.MaxPods` caps in `agent.go` and
+      `install.go`, allowed any `batchSize >= 1` in `deploy/consumer-crd.yaml` and `observe.go`. Verified with
+      `TestOnlineArbitraryMaxPodsAndBatchSize` (scaling to 13+ pods with `batchSize: 4` and checkpoint/restore),
+      `go vet ./... && go test -count=1 ./...` (10/10 packages), and live `k3s-pc` run (`batchSize: 4`, `maxReplicas: 12`,
+      PBKDF2-SHA256 workload: scaled `6 -> 11 -> 12` ready pods at 180/s, learned 6 pods = 112.5/s and 11 pods = 207.7/s,
+      then scaled `12 -> 6` cleanly after dropping load to 40/s).
 - [x] Standalone `https://mesh.hyades.sh` production stack (replaced `lupiso.com` nginx container with standalone
       `hyades-caddy` automatic Let's Encrypt HTTPS + `headscale:0.29.9` + `constellation-control` + Resend
       `noreply@hyades.sh` on dedicated `hyades_net`). Verified live on 31 Dec 2026: `constellation signup --managed
