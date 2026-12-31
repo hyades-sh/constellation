@@ -7,9 +7,8 @@ handle — whether CPU, memory, or GPUs — Constellation scales locally first, 
 clusters that have free capacity. No changes to your producers or workers.
 
 ![Live GPU overflow in Constellation UI](docs/live-cuda-overflow.gif)
-*Real live capture (`constellation ui`): a local GPU cluster (`k3s-pc`, RTX 4070) hitting GPU capacity on a PyTorch CUDA
-workload and overflowing excess jobs over encrypted Headscale + mTLS to idle Jetson GPUs (`agx15`), with real kernel
-GPU utilization.*
+*Live capture (`constellation ui`): a local GPU cluster hitting capacity on a CUDA workload and overflowing excess jobs
+over encrypted Headscale + mTLS to idle GPUs on a remote cluster, with real-time kernel GPU utilization.*
 
 ---
 
