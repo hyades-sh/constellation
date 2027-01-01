@@ -6,4 +6,5 @@ __pycache__/
 /benchmarks/
 /tasks/
 /lessons.md
+/tunnel.sh
 *.tar.gz
